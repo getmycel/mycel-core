@@ -16,6 +16,7 @@ import {
   wrappingInputRule,
   type AnyExtension,
 } from "@tiptap/core";
+import { functionNodeView } from "./function-view";
 import { openSelectedSource, sourceNodeView } from "./source-view";
 import Bold from "@tiptap/extension-bold";
 import Code from "@tiptap/extension-code";
@@ -205,6 +206,9 @@ export const FunctionBlock = Node.create({
   },
   renderHTML({ node }) {
     return ["section", { "data-function-block": node.attrs.name }, 0];
+  },
+  addNodeView() {
+    return functionNodeView();
   },
 });
 

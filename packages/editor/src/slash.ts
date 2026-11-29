@@ -34,6 +34,35 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "divider", label: "Divider", hint: "#line", keywords: "hr horizontal rule line", run: (e) => e.chain().focus().setHorizontalRule().run() },
 ];
 
+/** A function call block; an empty `name` opens the call editor right away. */
+function functionItem(name: string, hasBody: boolean): SlashItem {
+  return {
+    id: name ? `fn:${name}` : "function",
+    label: name ? `#${name}` : "Function call",
+    hint: name ? "used here" : "#f()",
+    keywords: name ? "function template" : "function call template package",
+    run: (e) =>
+      e
+        .chain()
+        .focus()
+        .insertContent({ type: "functionBlock", attrs: { name, hasBody }, content: hasBody ? [{ type: "paragraph" }] : [] })
+        .run(),
+  };
+}
+
+/** Functions already called in the document (e.g. a template's `#slide`), offered for reuse. */
+function usedFunctionItems(state: EditorState, limit = 20): SlashItem[] {
+  const seen = new Map<string, boolean>();
+  state.doc.descendants((node) => {
+    if (seen.size >= limit) return false;
+    if (node.type.name === "functionBlock" && node.attrs.name && !seen.has(node.attrs.name)) {
+      seen.set(String(node.attrs.name), Boolean(node.attrs.hasBody));
+    }
+    return node.isBlock;
+  });
+  return [...seen].map(([name, hasBody]) => functionItem(name, hasBody));
+}
+
 /** Popup state reported to the host; `undefined` when the menu is closed. */
 export interface SlashMenuState {
   query: string;
@@ -108,7 +137,7 @@ export const SlashMenu = Extension.create<SlashMenuOptions>({
             if (!found || !editor.isEditable) return {};
             if (meta?.dismiss || prev.dismissed === found.text) return { dismissed: found.text };
             const query = found.text.slice(1);
-            const items = filterSlashItems(query);
+            const items = filterSlashItems(query, [...SLASH_ITEMS, functionItem("", true), ...usedFunctionItems(state)]);
             if (!items.length) return {};
             const before = prev.open?.query === query ? prev.open.active : 0;
             const active = (before + (meta?.move ?? 0) + items.length) % items.length;
