@@ -1,0 +1,162 @@
+/**
+ * Slash menu: typing `/` in an empty paragraph opens a filterable list of
+ * blocks to insert. Framework-free: the plugin tracks the query and the
+ * highlighted item and handles the keys; the host renders the popup from
+ * `onChange` and calls `runSlashItem` when an item is clicked.
+ */
+import { Extension, type Editor } from "@tiptap/core";
+import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
+
+/** One insertable block. */
+export interface SlashItem {
+  id: string;
+  label: string;
+  /** Typst-flavoured hint shown next to the label, e.g. `==`. */
+  hint: string;
+  /** Extra words matched by the filter. */
+  keywords: string;
+  /** Turns the (now empty) current paragraph into this block. */
+  run: (editor: Editor) => void;
+}
+
+/** The blocks offered by the menu, in display order. */
+export const SLASH_ITEMS: readonly SlashItem[] = [
+  { id: "h1", label: "Heading 1", hint: "=", keywords: "title h1", run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
+  { id: "h2", label: "Heading 2", hint: "==", keywords: "subtitle h2", run: (e) => e.chain().focus().setHeading({ level: 2 }).run() },
+  { id: "h3", label: "Heading 3", hint: "===", keywords: "h3", run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
+  { id: "bullet", label: "Bulleted list", hint: "-", keywords: "ul unordered", run: (e) => e.chain().focus().toggleBulletList().run() },
+  { id: "numbered", label: "Numbered list", hint: "+", keywords: "ol ordered enum", run: (e) => e.chain().focus().toggleOrderedList().run() },
+  { id: "task", label: "Task list", hint: "[ ]", keywords: "todo checkbox", run: (e) => e.chain().focus().toggleTaskList().run() },
+  { id: "quote", label: "Quote", hint: "#quote", keywords: "blockquote", run: (e) => e.chain().focus().toggleBlockquote().run() },
+  { id: "code", label: "Code block", hint: "```", keywords: "raw pre", run: (e) => e.chain().focus().toggleCodeBlock().run() },
+  { id: "math", label: "Math", hint: "$ $", keywords: "equation formula", run: (e) => e.chain().focus().insertContent({ type: "mathBlock" }).run() },
+  { id: "typst", label: "Typst code", hint: "#", keywords: "raw source function", run: (e) => e.chain().focus().insertContent({ type: "rawTypst" }).run() },
+  { id: "divider", label: "Divider", hint: "#line", keywords: "hr horizontal rule line", run: (e) => e.chain().focus().setHorizontalRule().run() },
+];
+
+/** Popup state reported to the host; `undefined` when the menu is closed. */
+export interface SlashMenuState {
+  query: string;
+  items: readonly SlashItem[];
+  active: number;
+  /** Document range of the `/query` text, replaced when an item runs. */
+  from: number;
+  to: number;
+}
+
+interface PluginState {
+  open?: SlashMenuState;
+  /** Escape closes the menu until the `/query` text changes. */
+  dismissed?: string;
+}
+
+export const slashKey = new PluginKey<PluginState>("mycelSlash");
+
+/** Filters items by label, id and keywords (all query words must match). */
+export function filterSlashItems(query: string, items: readonly SlashItem[] = SLASH_ITEMS): SlashItem[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((item) => {
+    const haystack = `${item.label} ${item.id} ${item.keywords}`.toLowerCase();
+    return words.every((w) => haystack.includes(w));
+  });
+}
+
+/** `/query` of the paragraph holding a collapsed cursor at its end, if any. */
+function slashText(state: EditorState): { text: string; from: number; to: number } | undefined {
+  const { selection } = state;
+  if (!selection.empty) return undefined;
+  const { $from } = selection;
+  const parent = $from.parent;
+  if (parent.type.name !== "paragraph" || $from.parentOffset !== parent.content.size) return undefined;
+  const text = parent.textContent;
+  if (!/^\/[^\n/]{0,30}$/.test(text) || parent.childCount > 1) return undefined;
+  return { text, from: $from.start(), to: $from.end() };
+}
+
+/** Runs an item: removes the `/query` text, then inserts the block. */
+export function runSlashItem(editor: Editor, item: SlashItem) {
+  const open = slashKey.getState(editor.state)?.open;
+  if (open) editor.chain().deleteRange({ from: open.from, to: open.to }).run();
+  item.run(editor);
+}
+
+/** Options of the slash menu extension. */
+export interface SlashMenuOptions {
+  /** Called whenever the menu opens, closes, filters or moves its highlight. */
+  onChange: (state: SlashMenuState | undefined) => void;
+  /** DOM id of the host's listbox (for `aria-controls`); items get `${listboxId}-${index}`. */
+  listboxId: string;
+}
+
+/** The slash menu as a Tiptap extension. Add it next to `mycelExtensions()`. */
+export const SlashMenu = Extension.create<SlashMenuOptions>({
+  name: "mycelSlashMenu",
+  addOptions() {
+    return { onChange: () => {}, listboxId: "slash-menu" };
+  },
+  addProseMirrorPlugins() {
+    const { editor, options } = this;
+    let last: SlashMenuState | undefined;
+    return [
+      new Plugin<PluginState>({
+        key: slashKey,
+        state: {
+          init: () => ({}),
+          apply(tr, prev, _old, state) {
+            const meta = tr.getMeta(slashKey) as { move?: number; dismiss?: boolean } | undefined;
+            const found = slashText(state);
+            if (!found || !editor.isEditable) return {};
+            if (meta?.dismiss || prev.dismissed === found.text) return { dismissed: found.text };
+            const query = found.text.slice(1);
+            const items = filterSlashItems(query);
+            if (!items.length) return {};
+            const before = prev.open?.query === query ? prev.open.active : 0;
+            const active = (before + (meta?.move ?? 0) + items.length) % items.length;
+            return { open: { query, items, active, from: found.from, to: found.to } };
+          },
+        },
+        view: () => ({
+          update(view) {
+            const open = slashKey.getState(view.state)?.open;
+            if (open !== last) {
+              last = open;
+              options.onChange(open);
+            }
+          },
+          destroy: () => options.onChange(undefined),
+        }),
+        props: {
+          handleKeyDown(view, event) {
+            const open = slashKey.getState(view.state)?.open;
+            if (!open || event.isComposing) return false;
+            const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+            if (move) {
+              view.dispatch(view.state.tr.setMeta(slashKey, { move }));
+              return true;
+            }
+            if (event.key === "Escape") {
+              view.dispatch(view.state.tr.setMeta(slashKey, { dismiss: true }));
+              return true;
+            }
+            if (event.key === "Enter" || event.key === "Tab") {
+              const item = open.items[open.active];
+              if (item) runSlashItem(editor, item);
+              return true;
+            }
+            return false;
+          },
+          // Combobox semantics on the editable while the menu is open.
+          attributes(state): Record<string, string> {
+            const open = slashKey.getState(state)?.open;
+            if (!open) return {};
+            return {
+              "aria-expanded": "true",
+              "aria-controls": options.listboxId,
+              "aria-activedescendant": `${options.listboxId}-${open.active}`,
+            };
+          },
+        },
+      }),
+    ];
+  },
+});
