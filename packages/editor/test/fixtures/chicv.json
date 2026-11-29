@@ -1,0 +1,833 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#show heading: set text(font: \"Linux Biolinum\")"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#show link: underline"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Uncomment the following lines to adjust the size of text\n// The recommend resume text size is from `10pt` to `12pt`\n// #set text(\n//   size: 12pt,\n// )"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Feel free to change the margin below to best fit your own CV\n#set page(\n  margin: (x: 0.9cm, y: 1.3cm),\n)"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// For more customizable options, please refer to official reference: https://typst.app/docs/reference/"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#set par(justify: true)"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#let chiline() = {v(-3pt); line(length: 100%); v(-5pt)}"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Alex Chi"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "skyzh@cmu.edu | "
+        },
+        {
+          "type": "text",
+          "text": "github.com/skyzh",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "https://github.com/skyzh"
+              }
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " | "
+        },
+        {
+          "type": "text",
+          "text": "skyzh.dev",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "https://skyzh.dev"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Education"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": false,
+        "name": "chiline"
+      }
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          },
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "https://typst.app/"
+              }
+            },
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " 2333/23 – 2333/23 "
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(5)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "hardBreak"
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(10)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          },
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " 2333/23 – 2333/23 "
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(5)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "hardBreak"
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(10)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Work Experience"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": false,
+        "name": "chiline"
+      }
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          },
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " 2333/23 – 2333/23 "
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(5)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "hardBreak"
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(20)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(30)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(40)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          },
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " 2333/23 – 2333/23 "
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(5)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "hardBreak"
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(20)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(30)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(40)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Projects"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": false,
+        "name": "chiline"
+      }
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          },
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " 2333/23 – 2333/23 "
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(5)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "hardBreak"
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(20)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(30)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(40)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          },
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " 2333/23 – 2333/23 "
+        },
+        {
+          "type": "hardBreak"
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(5)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#h(1fr)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(2)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "hardBreak"
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(20)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(30)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(40)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

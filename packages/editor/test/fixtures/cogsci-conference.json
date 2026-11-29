@@ -1,0 +1,688 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "//\n// Annual Cognitive Science Conference\n// Sample Typst Paper -- Proceedings Format\n//"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#import \"@preview/cogsci-conference:0.1.3\": cogsci, format-authors"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#let anonymize = true // Set to false for the final submission"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#let hyphenate = true // Set to false to disable hyphenation (useful for proofreading)"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#show: cogsci.with(\n  title: [How to Make a Proceedings Paper Submission],\n  author-info: format-authors(\n    authors: (\n      (\n        name: [Author N. One],\n        email: \"a1@uni.edu\",\n        super: [1],\n      ),\n      (\n        name: [Author Number Two],\n        super: [2],\n      ),\n    ),\n    affiliations: (\n      (super: [1], affil: [Department of Hypothetical Sciences, University of Illustrations]),\n      (super: [2], affil: [Department of Example Studies, University of Demonstrations]),\n    ),\n  ),\n  abstract: [\n    Include no author information in the initial submission, to facilitate blind review. AI tools cannot be listed as authors, and authors retain full responsibility for the accuracy, integrity, and originality of all content in their manuscripts. This includes verifying factual claims, ensuring proper attribution of ideas, and confirming that the work meets standards for academic integrity and does not contain plagiarized content. See the Acknowledgments section of the template for AI use declaration and acknowledgment. The abstract should be one paragraph, no more than 150~words, indented 1/8~inch on both sides, in 9~point font with single spacing. The heading \"*Abstract*\" should be 10~point, bold, centered, with one line of space below it. This one-paragraph abstract section is required only for standard proceedings papers. Following the abstract should be a blank line, followed by the header \"*Keywords:*\" and a list of descriptive keywords separated by semicolons, all in 9~point font, as shown below.\n  ],\n  keywords: (\n    \"add your choice of indexing terms or keywords\",\n    \"kindly use a semicolon\",\n    \"between each term\",\n  ),\n  anonymize: anonymize,\n  hyphenate: hyphenate,\n)"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "General Formatting Instructions"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "The paper can be no longer than six pages plus an unlimited number of pages for references in the "
+        },
+        {
+          "type": "text",
+          "text": "initial submission",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ". In the "
+        },
+        {
+          "type": "text",
+          "text": "final submission",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", the text of the paper, including an author line, must fit on six pages. An unlimited number of pages can be used for acknowledgments and references."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "The "
+        },
+        {
+          "type": "text",
+          "text": "title",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " should be in 14 point bold font, centered. The title should be formatted with initial caps (the first letter of content words capitalized and the rest lower case). In the "
+        },
+        {
+          "type": "text",
+          "text": "initial submission",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", leave one space below the title and on the next line include the phrase \"Anonymous CogSci submission\", centered, in 11 point bold font. In the "
+        },
+        {
+          "type": "text",
+          "text": "final submission",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", leave one space below the title, then list author names (on one line, though if there are many authors this will continue on subsequent lines) in 11 point bold font, and centered, with superscript numerals that will correspond to author affiliation. The "
+        },
+        {
+          "type": "text",
+          "text": "corresponding author's",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " email address and no other email addresses should be placed in parentheses next to their name in the author list. Starting on the next line, list authors' affiliations using the corresponding superscript numeral and including only the department/unit and organization in ordinary 10 point type, one affiliation per line."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "The text of the paper should be formatted in two columns with an overall width of 7 inches (17.8 cm) and length of 9.25 inches (23.5 cm), with 0.25 inches between the columns. Leave two line spaces between the last author affiliation and the text of the paper; the text of the paper (starting with the abstract) should begin no less than 2.75 inches below the top of the page. The left margin should be 0.75 inches and the top margin should be 1 inch. "
+        },
+        {
+          "type": "text",
+          "text": "The right and bottom margins will depend on whether you use U.S. letter or A4 paper, so you must be sure to measure the width of the printed text",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ". Use 10 point Times Roman with 12 point vertical spacing, unless otherwise specified."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Indent the first line of each paragraph by 1/8 inch (except for the first paragraph of a new section). Do not add extra vertical space between paragraphs."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "First Level Headings"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "First level headings should be in 12 point, initial caps, bold and centered. Leave one line space above the heading and 1/4 line space below the heading."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Second Level Headings"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Second level headings should be 11 point, initial caps, bold, and flush left. Leave one line space above the heading and 1/4 line space below the heading."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 3,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Third Level Headings"
+        }
+      ]
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "//",
+        "tight": true
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Third level headings should be 10 point, initial caps, bold, and flush left. Leave one line space above the heading, but no space after the heading."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Formalities, Footnotes, and Floats"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Use standard APA citation format. Citations within the text should include the author's last name and year. If the authors' names are included in the sentence, place only the year in parentheses, as in "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#cite(<DaphneEcho2022>, form: \"prose\")"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", but otherwise place the entire reference in parentheses with the authors and year separated by a comma "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@DaphneEcho2022"
+          }
+        },
+        {
+          "type": "text",
+          "text": ". Use the \"et al.\" construction for works with three or more authors. List multiple references alphabetically and separate them by semicolons "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@August2007"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@DaphneEcho2022"
+          }
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Footnotes"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Indicate footnotes with a number"
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#footnote[Sample of the first footnote.]"
+          }
+        },
+        {
+          "type": "text",
+          "text": " in the text. Place the footnotes in 9 point font at the bottom of the column on which they appear. Precede the footnote block with a horizontal rule."
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#footnote[Sample of the second footnote.]"
+          }
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Tables"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Number tables consecutively. Place the table number and title (in 10 point) above the table with one line space above the caption and one line space below it, as in "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@sample-table"
+          }
+        },
+        {
+          "type": "text",
+          "text": ". You may float tables to the top or bottom of a column, and you may set wide tables across both columns."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#figure(\n  table(\n    align: left,\n    columns: 2,\n    table.hline(),\n    [Error type], [Example],\n    table.hline(),\n    [Take smaller], [63 - 44 = 21],\n    [Always borrow], [96 - 42 = 34],\n    [0 - N = N], [70 - 47 = 37],\n    [0 - N = 0], [70 - 47 = 30],\n    table.hline(),\n  ),\n  caption: [Sample table title.],\n  kind: table,\n)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "<sample-table>"
+          }
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Figures"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "All artwork must be very dark for purposes of reproduction and should not be hand drawn. Number figures sequentially, placing the figure number and caption, in 10 point, after the figure with one line space above the caption and one line space below it, as in "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@sample-figure"
+          }
+        },
+        {
+          "type": "text",
+          "text": ". If necessary, leave extra white space at the bottom of the page to avoid splitting the figure and figure caption. You may float figures to the top or bottom of a column, and you may set wide figures across both columns."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#figure(\n  rect(stroke: 0.5pt, inset: 3pt)[CoGNiTiVe ScIeNcE],\n  caption: [This is a figure.],\n  kind: image,\n)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "<sample-figure>"
+          }
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Acknowledgments"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "In the "
+        },
+        {
+          "type": "text",
+          "text": "initial submission",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", please only include acknowledgments of AI use and no other acknowledgments to preserve anonymity. Regarding AI use: Authors may use AI tools when developing their projects and preparing their manuscripts, but such use must be described, transparently and in detail, in either the Methods or Acknowledgments section, as appropriate. Tools that are used to improve spelling, grammar, and general editing are not included in the scope of these guidelines. In the "
+        },
+        {
+          "type": "text",
+          "text": "final submission",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", place acknowledgments (including human and AI contributions, and funding information) in a section "
+        },
+        {
+          "type": "text",
+          "text": "at the end of the paper",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "References Instructions"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Follow the APA Publication Manual for citation format, both within the text and in the reference list, with the following exception: use the same format for unpublished references as for published ones. Alphabetize references by the surnames of the authors, with single author entries preceding multiple author entries. Order references by the same authors by the year of publication, with the earliest first. Include DOIs if available."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Use a first level section heading, \""
+        },
+        {
+          "type": "text",
+          "text": "References",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "\", as shown below. Use a hanging indent style, with the first line of the reference flush against the left margin and subsequent lines indented by 1/8 inch. Below are example references for a conference paper, journal article, technical report, dissertation, book chapter, edited volume, and book, respectively."
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "<August2007>"
+          },
+          {
+            "name": "form",
+            "value": "none"
+          }
+        ],
+        "hasBody": false,
+        "name": "cite",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "<DaphneEcho2022>"
+          },
+          {
+            "name": "form",
+            "value": "none"
+          }
+        ],
+        "hasBody": false,
+        "name": "cite",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "<FitzgeraldGalli1985>"
+          },
+          {
+            "name": "form",
+            "value": "none"
+          }
+        ],
+        "hasBody": false,
+        "name": "cite",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "<Hakuole2001>"
+          },
+          {
+            "name": "form",
+            "value": "none"
+          }
+        ],
+        "hasBody": false,
+        "name": "cite",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "<Issa1963>"
+          },
+          {
+            "name": "form",
+            "value": "none"
+          }
+        ],
+        "hasBody": false,
+        "name": "cite",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "<Lobsang2023>"
+          },
+          {
+            "name": "form",
+            "value": "none"
+          }
+        ],
+        "hasBody": false,
+        "name": "cite",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "<MitanniNovember1972>"
+          },
+          {
+            "name": "form",
+            "value": "none"
+          }
+        ],
+        "hasBody": false,
+        "name": "cite"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"bibliography.bib\""
+          }
+        ],
+        "hasBody": false,
+        "name": "bibliography"
+      }
+    }
+  ]
+}

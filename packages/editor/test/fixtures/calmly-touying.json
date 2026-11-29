@@ -1,0 +1,959 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Calmly-Touying Presentation Template\n// A calm, modern presentation theme with Moloch-inspired design\n//\n// Documentation: https://github.com/YHan228/calmly-touying"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#import \"@preview/calmly-touying:0.2.0\": *"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Configure your presentation\n#show: calmly.with(\n  config-info(\n    title: [Your Presentation Title],\n    subtitle: [Conference or Event Name],\n    author: [Your Name],\n    date: datetime.today(),\n    institution: [Your Institution],\n  ),\n  // Theme options (all optional):\n  // variant: \"light\",        // \"light\" | \"dark\"\n  // colortheme: \"tomorrow\",  // \"tomorrow\" | \"warm-amber\" | \"paper\" | \"dracula\"\n  // progressbar: \"foot\",     // \"foot\" | \"head\" | \"frametitle\" | \"none\"\n  // header-style: \"moloch\",  // \"moloch\" | \"minimal\"\n  // title-layout: \"moloch\",  // \"moloch\" | \"centered\" | \"split\"\n)"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": false,
+        "name": "title-slide"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// =============================================================================\n// Introduction\n// ============================================================================="
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "inline": true,
+        "name": "section-slide"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Introduction"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Motivation"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "\"Research Question\""
+          }
+        ],
+        "hasBody": true,
+        "name": "highlight-box"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "What problem are you solving, and why does it matter?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "0.8em"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Provide context and background"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "State the gap in existing work"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#alert[Highlight]"
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": " the key challenge"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "1fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Approach"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "1fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "[\n    #alert-box(title: \"Existing Methods\")[\n      Describe limitations of prior approaches.\n    ]\n  ]"
+          },
+          {
+            "name": null,
+            "value": "[\n    #example-box(title: \"Our Contribution\")[\n      Explain what your work adds.\n    ]\n  ]"
+          }
+        ],
+        "hasBody": false,
+        "name": "two-col"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "2fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// =============================================================================\n// Methods\n// ============================================================================="
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "inline": true,
+        "name": "section-slide"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Methods"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Algorithm"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Code blocks get automatic syntax highlighting matched to your color theme:"
+        }
+      ]
+    },
+    {
+      "type": "codeBlock",
+      "attrs": {
+        "language": "python"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "def gradient_descent(f, x0, lr=0.01):\n    x = x0\n    for _ in range(1000):\n        x -= lr * grad(f, x)\n    return x"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "\"Complexity\""
+          }
+        ],
+        "hasBody": true,
+        "name": "themed-block"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Time: "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "O(n dot T)"
+              }
+            },
+            {
+              "type": "text",
+              "text": " where "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "T"
+              }
+            },
+            {
+              "type": "text",
+              "text": " is the number of iterations."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Pseudocode"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "\"Algorithm 1: Gradient Descent\""
+          }
+        ],
+        "hasBody": true,
+        "name": "algorithm-box"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Input:",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " Function "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "f"
+              }
+            },
+            {
+              "type": "text",
+              "text": ", initial point "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "x_0"
+              }
+            },
+            {
+              "type": "text",
+              "text": ", learning rate "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "eta"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "Output:",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " Approximate minimizer "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "x^*"
+              }
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "1: "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "x <- x_0"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "2: "
+            },
+            {
+              "type": "text",
+              "text": "for",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "t = 1, 2, dots, T"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "text",
+              "text": "do",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "3: "
+            },
+            {
+              "type": "rawInline",
+              "attrs": {
+                "source": "#h(1em)"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "g <- nabla f(x)"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "4: "
+            },
+            {
+              "type": "rawInline",
+              "attrs": {
+                "source": "#h(1em)"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "x <- x - eta dot g"
+              }
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "5: "
+            },
+            {
+              "type": "text",
+              "text": "end for",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "6: "
+            },
+            {
+              "type": "text",
+              "text": "return",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " "
+            },
+            {
+              "type": "mathInline",
+              "attrs": {
+                "src": "x"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "1fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Formulation"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "1fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "[\n    The objective function:\n\n    $ min_theta L(theta) = -1/n sum_(i=1)^n log p(x_i | theta) $\n  ]"
+          },
+          {
+            "name": null,
+            "value": "[\n    *Key variables*\n\n    - $theta$ --- model parameters\n    - $x_i$ --- observed data points\n    - $n$ --- sample size\n  ]"
+          }
+        ],
+        "hasBody": false,
+        "name": "two-col"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "2fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// =============================================================================\n// Results\n// ============================================================================="
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "show-progress",
+            "value": "true"
+          }
+        ],
+        "hasBody": true,
+        "inline": true,
+        "name": "section-slide"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Results"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Comparison"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "1fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "columns",
+            "value": "(1fr, auto, auto, auto)"
+          },
+          {
+            "name": "stroke",
+            "value": "0.5pt + luma(200)"
+          },
+          {
+            "name": "inset",
+            "value": "8pt"
+          },
+          {
+            "name": null,
+            "value": "table.header(\n    [*Method*], [*Precision*], [*Recall*], [*F1*],\n  )"
+          },
+          {
+            "name": null,
+            "value": "[Baseline]"
+          },
+          {
+            "name": null,
+            "value": "[0.72]"
+          },
+          {
+            "name": null,
+            "value": "[0.68]"
+          },
+          {
+            "name": null,
+            "value": "[0.70]"
+          },
+          {
+            "name": null,
+            "value": "[Improved]"
+          },
+          {
+            "name": null,
+            "value": "[0.85]"
+          },
+          {
+            "name": null,
+            "value": "[0.81]"
+          },
+          {
+            "name": null,
+            "value": "[0.83]"
+          },
+          {
+            "name": null,
+            "value": "[*Ours*]"
+          },
+          {
+            "name": null,
+            "value": "[*0.91*]"
+          },
+          {
+            "name": null,
+            "value": "[*0.89*]"
+          },
+          {
+            "name": null,
+            "value": "[*0.90*]"
+          }
+        ],
+        "hasBody": false,
+        "name": "table"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "2fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// =============================================================================\n// Conclusion\n// ============================================================================="
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Use #focus-slide for high-impact statements:\n// #focus-slide[Key Takeaway Message]"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "inline": true,
+        "name": "section-slide"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Conclusion"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Summary"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "[\n    *Problem*\n\n    Clearly defined the research gap.\n  ]"
+          },
+          {
+            "name": null,
+            "value": "[\n    *Method*\n\n    Proposed a novel approach with formal guarantees.\n  ]"
+          },
+          {
+            "name": null,
+            "value": "[\n    *Result*\n\n    Achieved state-of-the-art on standard benchmarks.\n  ]"
+          }
+        ],
+        "hasBody": false,
+        "name": "three-col"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "1em"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "\"Future Work\""
+          }
+        ],
+        "hasBody": true,
+        "name": "alert-box"
+      },
+      "content": [
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Extend to larger-scale datasets"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Explore alternative architectures"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "1fr"
+          }
+        ],
+        "hasBody": false,
+        "name": "v"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "[Thank You]"
+          },
+          {
+            "name": "subtitle",
+            "value": "[Questions?]"
+          },
+          {
+            "name": "contact",
+            "value": "(\n    \"your.email@example.com\",\n    \"github.com/yourusername\",\n  )"
+          }
+        ],
+        "hasBody": false,
+        "name": "ending-slide"
+      }
+    }
+  ]
+}

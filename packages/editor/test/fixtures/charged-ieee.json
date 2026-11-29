@@ -1,0 +1,317 @@
+{
+  "type": "doc",
+  "attrs": {
+    "template": {
+      "args": [
+        {
+          "name": "title",
+          "value": "[A Typesetting System to Untangle the Scientific Writing Process]"
+        },
+        {
+          "name": "abstract",
+          "value": "[\n    The process of scientific writing is often tangled up with the intricacies of typesetting, leading to frustration and wasted time for researchers. In this paper, we introduce Typst, a new typesetting system designed specifically for scientific writing. Typst untangles the typesetting process, allowing researchers to compose papers faster. In a series of experiments we demonstrate that Typst offers several advantages, including faster document creation, simplified syntax, and increased ease-of-use.\n  ]"
+        },
+        {
+          "name": "authors",
+          "value": "(\n    (\n      name: \"Martin Haug\",\n      department: [Co-Founder],\n      organization: [Typst GmbH],\n      location: [Berlin, Germany],\n      email: \"haug@typst.app\"\n    ),\n    (\n      name: \"Laurenz Mädje\",\n      department: [Co-Founder],\n      organization: [Typst GmbH],\n      location: [Berlin, Germany],\n      email: \"maedje@typst.app\"\n    ),\n  )"
+        },
+        {
+          "name": "index-terms",
+          "value": "(\"Scientific writing\", \"Typesetting\", \"Document creation\", \"Syntax\")"
+        },
+        {
+          "name": "bibliography",
+          "value": "bibliography(\"refs.bib\")"
+        },
+        {
+          "name": "figure-supplement",
+          "value": "[Fig.]"
+        }
+      ],
+      "items": [
+        "ieee"
+      ],
+      "name": "ieee",
+      "package": "@preview/charged-ieee:0.1.4"
+    }
+  },
+  "content": [
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Introduction"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Scientific writing is a crucial part of the research process, allowing researchers to share their findings with the wider scientific community. However, the process of typesetting scientific documents can often be a frustrating and time-consuming affair, particularly when using outdated tools such as LaTeX. Despite being over 30 years old, it remains a popular choice for scientific writing due to its power and flexibility. However, it also comes with a steep learning curve, complex syntax, and long compile times, leading to frustration and despair for many researchers "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@netwok2020"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@netwok2022"
+          }
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Paper overview"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "In this paper we introduce Typst, a new typesetting system designed to streamline the scientific writing process and provide researchers with a fast, efficient, and easy-to-use alternative to existing systems. Our goal is to shake up the status quo and offer researchers a better way to approach scientific writing."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "By leveraging advanced algorithms and a user-friendly interface, Typst offers several advantages over existing typesetting systems, including faster document creation, simplified syntax, and increased ease-of-use."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "To demonstrate the potential of Typst, we conducted a series of experiments comparing it to other popular typesetting systems, including LaTeX. Our findings suggest that Typst offers several benefits for scientific writing, particularly for novice users who may struggle with the complexities of LaTeX. Additionally, we demonstrate that Typst offers advanced features for experienced users, allowing for greater customization and flexibility in document creation."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Overall, we believe that Typst represents a significant step forward in the field of scientific writing and typesetting, providing researchers with a valuable tool to streamline their workflow and focus on what really matters: their research. In the following sections, we will introduce Typst in more detail and provide evidence for its superiority over other typesetting systems in a variety of scenarios."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "label": "<sec:methods>",
+        "level": 1,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Methods"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "45"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "mathBlock",
+      "attrs": {
+        "label": "<eq:gamma>",
+        "src": "a + b = gamma"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "80"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#figure(\n  placement: none,\n  circle(radius: 15pt),\n  caption: [A circle representing the Sun.]\n)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "<fig:sun>"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "In "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@fig:sun"
+          }
+        },
+        {
+          "type": "text",
+          "text": " you can see a common representation of the Sun, which is a star that is located at the center of the solar system."
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "120"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#figure(\n  caption: [The Planets of the Solar System and Their Average Distance from the Sun],\n  placement: top,\n  table(\n    // Table styling is not mandated by the IEEE. Feel free to adjust these\n    // settings and potentially move them into a set rule.\n    columns: (6em, auto),\n    align: (left, right),\n    inset: (x: 8pt, y: 4pt),\n    stroke: (x, y) => if y <= 1 { (top: 0.5pt) },\n    fill: (x, y) => if y > 0 and calc.rem(y, 2) == 0  { rgb(\"#efefef\") },\n\n    table.header[Planet][Distance (million km)],\n    [Mercury], [57.9],\n    [Venus], [108.2],\n    [Earth], [149.6],\n    [Mars], [227.9],\n    [Jupiter], [778.6],\n    [Saturn], [1,433.5],\n    [Uranus], [2,872.5],\n    [Neptune], [4,495.1],\n  )\n)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "<tab:planets>"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "In "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@tab:planets"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", you see the planets of the solar system and their average distance from the Sun. The distances were calculated with "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@eq:gamma"
+          }
+        },
+        {
+          "type": "text",
+          "text": " that we presented in "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@sec:methods"
+          }
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "240"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "240"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    }
+  ]
+}

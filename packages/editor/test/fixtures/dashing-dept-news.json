@@ -1,0 +1,333 @@
+{
+  "type": "doc",
+  "attrs": {
+    "template": {
+      "args": [
+        {
+          "name": "title",
+          "value": "[Chemistry Department]"
+        },
+        {
+          "name": "edition",
+          "value": "[\n    March 18th, 2023 \\\n    Purview College\n  ]"
+        },
+        {
+          "name": "hero-image",
+          "value": "(\n    image: image(\"newsletter-cover.jpg\"),\n    caption: [Award-wining science],\n  )"
+        },
+        {
+          "name": "publication-info",
+          "value": "[\n    The Dean of the Department of Chemistry. \\\n    Purview College, 17 Earlmeyer D, Exampleville, TN 59341. \\\n    #link(\"mailto:newsletter@chem.purview.edu\")\n  ]"
+        }
+      ],
+      "items": [
+        "newsletter",
+        "article"
+      ],
+      "name": "newsletter",
+      "package": "@preview/dashing-dept-news:0.1.1"
+    }
+  },
+  "content": [
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "The Sixtus Award goes to Purview"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "It's our pleasure to announce that our department has recently been awarded the highly-coveted Sixtus Award for Excellence in Chemical Research. This is a massive achievement for our department, and we couldn't be prouder."
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "block",
+            "value": "true"
+          },
+          {
+            "name": "attribution",
+            "value": "[Prof. Herzog]"
+          }
+        ],
+        "hasBody": true,
+        "name": "quote"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Our Lab has synthesized the most elements of them all."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "The Sixtus Award is a prestigious recognition given to institutions that have demonstrated exceptional performance in chemical research. The award is named after the renowned chemist Sixtus Leung, who made significant contributions to the field of organic chemistry."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "This achievement is a testament to the hard work, dedication, and passion of our faculty, students, and staff. Our department has consistently produced groundbreaking research that has contributed to the advancement of the field of chemistry, and we're honored to receive this recognition."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "The award will be presented to our department in a formal ceremony that will take place on May 15th, 2023. We encourage all members of our department to join us in celebrating this achievement."
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "name": "article"
+      },
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "tight": true
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Guest lecture from Dr. Elizabeth Lee"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Elizabeth Lee, a leading researcher in the field of biochemistry, spoke about her recent work on the development of new cancer treatments using small molecule inhibitors, and the lecture was very well-attended by both students and faculty."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "In case you missed it, there's a recording on "
+            },
+            {
+              "type": "text",
+              "text": "EDGARP",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "http://purview.edu/lts/2023-lee"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "name": "article"
+      },
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "tight": true
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Safety first"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Next Tuesday, there will be a Lab Safety Training."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "These trainings are crucial for ensuring that all members of the department are equipped with the necessary knowledge and skills to work safely in the laboratory. "
+            },
+            {
+              "type": "text",
+              "text": "Attendance is mandatory.",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "rect(width: 100%, height: 80pt, fill: white, stroke: 1pt)"
+          },
+          {
+            "name": "caption",
+            "value": "[Our new department rectangle]"
+          }
+        ],
+        "hasBody": false,
+        "name": "figure"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "name": "article"
+      },
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1,
+            "tight": true
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Tigers win big"
+            }
+          ]
+        },
+        {
+          "type": "functionBlock",
+          "attrs": {
+            "args": [
+              {
+                "name": "weight",
+                "value": "\"bold\""
+              },
+              {
+                "name": "font",
+                "value": "\"Syne\""
+              },
+              {
+                "name": null,
+                "value": "pad(x: 12pt, grid(\n    columns: (1fr, auto, 1fr),\n    row-gutter: 8pt,\n    text(32pt, align(right)[12]),\n    text(32pt)[---],\n    text(32pt)[4],\n    align(right)[Tigers],\n    none,\n    [Eagles]\n  ))"
+              }
+            ],
+            "hasBody": false,
+            "name": "text"
+          }
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Another great game on the path to win the League. "
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "Go tigers!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Another Success"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "20"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "20"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    }
+  ]
+}

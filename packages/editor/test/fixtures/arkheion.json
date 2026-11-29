@@ -1,0 +1,928 @@
+{
+  "type": "doc",
+  "attrs": {
+    "template": {
+      "args": [
+        {
+          "name": "title",
+          "value": "\"Typst Template for arXiv\""
+        },
+        {
+          "name": "authors",
+          "value": "(\n    (name: \"Author 1\", email: \"user@domain.com\", affiliation: \"Company\", orcid: \"0000-0000-0000-0000\"),\n    (name: \"Author 2\", email: \"user@domain.com\", affiliation: \"Company\"),\n  )"
+        },
+        {
+          "name": "abstract",
+          "value": "lorem(55)"
+        },
+        {
+          "name": "keywords",
+          "value": "(\"First keyword\", \"Second keyword\", \"etc.\")"
+        },
+        {
+          "name": "date",
+          "value": "\"May 16, 2023\""
+        }
+      ],
+      "items": [
+        "arkheion",
+        "arkheion-appendices"
+      ],
+      "name": "arkheion",
+      "package": "@preview/arkheion:0.1.3"
+    }
+  },
+  "content": [
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#set cite(style: \"chicago-author-date\")\n#show link: underline"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Introduction"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "60"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Heading: first level"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "20"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Heading: second level"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "20"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 3
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Heading: third level"
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 4,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Paragraph"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "20"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "20"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Math"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Inline:",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " Let "
+        },
+        {
+          "type": "mathInline",
+          "attrs": {
+            "src": "a"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", "
+        },
+        {
+          "type": "mathInline",
+          "attrs": {
+            "src": "b"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", and "
+        },
+        {
+          "type": "mathInline",
+          "attrs": {
+            "src": "c"
+          }
+        },
+        {
+          "type": "text",
+          "text": " be the side lengths of right-angled triangle. Then, we know that: "
+        },
+        {
+          "type": "mathInline",
+          "attrs": {
+            "src": "a^2 + b^2 = c^2"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Block without numbering:",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "block",
+            "value": "true"
+          },
+          {
+            "name": "numbering",
+            "value": "none"
+          },
+          {
+            "name": null,
+            "value": "[\n    $\n    sum_(k=1)^n k = (n(n+1)) / 2\n    $\n  ]"
+          }
+        ],
+        "hasBody": false,
+        "name": "math.equation"
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Block with numbering:",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "As shown in "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@equation"
+          }
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "mathBlock",
+      "attrs": {
+        "label": "<equation>",
+        "src": "sum_(k=1)^n k = (n(n+1)) / 2"
+      }
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "More information:",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/math/equation/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Citation"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "You can use citations by using the "
+        },
+        {
+          "type": "text",
+          "text": "#cite",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " function with the key for the reference and adding a bibliography. Typst supports BibLateX and Hayagriva."
+        }
+      ]
+    },
+    {
+      "type": "codeBlock",
+      "attrs": {
+        "language": "typst"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "#bibliography(\"bibliography.bib\")"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Single citation "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@Vaswani2017AttentionIA"
+          }
+        },
+        {
+          "type": "text",
+          "text": ". Multiple citations "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@Vaswani2017AttentionIA"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@hinton2015distilling"
+          }
+        },
+        {
+          "type": "text",
+          "text": ". In text "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#cite(<Vaswani2017AttentionIA>, form: \"prose\")"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "More information:",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/meta/bibliography/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/meta/cite/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Figures and Tables"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#figure(\n  table(\n    align: center,\n    columns: (auto, auto),\n    row-gutter: (2pt, auto),\n    stroke: 0.5pt,\n    inset: 5pt,\n    [header 1], [header 2],\n    [cell 1], [cell 2],\n    [cell 3], [cell 4],\n  ),\n  caption: [#lorem(5)]\n)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "<table>"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#figure(\n  image(\"image.png\", width: 30%),\n  caption: [#lorem(7)]\n)"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "<figure>"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "More information",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/meta/figure/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/layout/table/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Referencing"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@figure"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#lorem(10)"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@table"
+          }
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "More information:",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/meta/ref/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Lists"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Unordered list",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(10)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(8)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Numbered list",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "orderedList",
+      "attrs": {
+        "start": 1
+      },
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(10)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(8)"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#lorem(12)"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "attrs": {
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "More information:",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/layout/enum/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "rawInline",
+                  "attrs": {
+                    "source": "#link(\"https://typst.app/docs/reference/meta/cite/\")"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Add bibliography and create Bibiliography section",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"bibliography.bib\""
+          }
+        ],
+        "hasBody": false,
+        "name": "bibliography"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Create appendix section\n#show: arkheion-appendices",
+        "tight": true
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Appendix section"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "100"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    }
+  ]
+}

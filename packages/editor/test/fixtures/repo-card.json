@@ -1,0 +1,48 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// A Universe template + a Mycel SDK \"plugin\" fetching live data.\n#import \"@preview/charged-ieee:0.1.4\": ieee\n#import \"@mycel/sdk:0.1.0\": request, when-ready"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#show: ieee.with(\n  title: [Mycel spike: templates and live data],\n  authors: ((name: \"Mycel\", organization: [getmycel]),),\n  abstract: [An unmodified Typst Universe template, plus a card rendered from an HTTP request made through `@mycel/sdk`.],\n)"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "A repository card"
+        }
+      ]
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#let repo-card(name) = when-ready(request(\"https://api.github.com/repos/\" + name), res => {\n  let d = res.json\n  box(stroke: 0.5pt, radius: 4pt, inset: 8pt, width: 100%)[\n    *#d.full_name* \\\n    #d.description \\\n    #text(gray)[★ #d.stargazers_count · #d.language]\n  ]\n})"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"typst/typst\""
+          }
+        ],
+        "hasBody": false,
+        "name": "repo-card"
+      }
+    }
+  ]
+}

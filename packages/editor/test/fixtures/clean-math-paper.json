@@ -1,0 +1,622 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#import \"@preview/clean-math-paper:0.2.8\": *"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#let date = datetime.today().display(\"[month repr:long] [day], [year]\")"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Modify some arguments, which can be overwritten in the template call",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"numbering\""
+          },
+          {
+            "name": null,
+            "value": "\"1/1\""
+          }
+        ],
+        "hasBody": false,
+        "name": "page-args.insert",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"size\""
+          },
+          {
+            "name": null,
+            "value": "2em"
+          }
+        ],
+        "hasBody": false,
+        "name": "text-args-title.insert",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"fill\""
+          },
+          {
+            "name": null,
+            "value": "black"
+          }
+        ],
+        "hasBody": false,
+        "name": "text-args-title.insert",
+        "tight": true
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"size\""
+          },
+          {
+            "name": null,
+            "value": "12pt"
+          }
+        ],
+        "hasBody": false,
+        "name": "text-args-authors.insert"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#show: template.with(\n  title: \"Typst template for mathematical papers\",\n  authors: (\n    (name: \"Author 1\", affiliation-id: 1, email: \"author1@example.com\", orcid: \"0000-0000-0000-0000\"),\n    (name: \"Author 2\",  affiliation-id: \"2,*\", email: \"author2@example.com\"),\n  ),\n  affiliations: (\n    (id: 1, name: \"Affiliation 1, Address 1\"),\n    (id: 2, name: \"Affiliation 2, Address 2\"),\n    (id: \"*\", name: \"Corresponding author\")\n  ),\n  // Use `authors-style: \"per-author\"` to print the affiliations of each author\n  // below their name instead of collecting them below all authors\n  // authors-style: \"per-author\",\n  authors-per-row: 3,\n  date: date,\n  heading-color: rgb(\"#374CA9\"),\n  link-color: rgb(\"#008002\"),\n  // Insert your abstract after the colon, wrapped in brackets.\n  // Example: `abstract: [This is my abstract...]`\n  abstract: lorem(30),\n  keywords: (\"First keyword\", \"Second keyword\", \"etc.\"),\n  AMS: (\"65M70\", \"65M12\"),\n  // Pass page-args to change page settings\n  // page-args: page-args,\n  // Pass text-args-authors to change author name text settings\n  // text-args-authors: text-args-authors,\n  // Pass text-args-title to change title text settings\n  // text-args-title: text-args-title,\n)"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1,
+        "tight": true
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Introduction"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "20"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Equations"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "The template uses "
+        },
+        {
+          "type": "text",
+          "text": "i-figured",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "https://typst.app/universe/package/i-figured/"
+              }
+            },
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " for labeling equations. Equations will be numbered only if they are labelled. Here is an equation with a label:"
+        }
+      ]
+    },
+    {
+      "type": "mathBlock",
+      "attrs": {
+        "label": "<equation>",
+        "src": "sum_(k=1)^n k = (n(n+1)) / 2"
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "We can reference it by "
+        },
+        {
+          "type": "text",
+          "text": "@eq:label",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " like this: "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@eq:equation"
+          }
+        },
+        {
+          "type": "text",
+          "text": ", i.e., we need to prepend the label with "
+        },
+        {
+          "type": "text",
+          "text": "eq:",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ". The number of an equation is determined by the section it is in, i.e. the first digit is the section number and the second digit is the equation number within that section."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Here is an equation without a label:"
+        }
+      ]
+    },
+    {
+      "type": "mathBlock",
+      "attrs": {
+        "src": "exp(x) = sum_(n=0)^oo (x^n) / n!"
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "As we can see, it is not numbered."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Theorems"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "The template uses "
+        },
+        {
+          "type": "text",
+          "text": "great-theorems",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "https://typst.app/universe/package/great-theorems/"
+              }
+            },
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " for theorems. Here is an example of a theorem:"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#theorem(title: \"Example Theorem\")[\n  This is an example theorem.\n]"
+          }
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "<th:example>"
+          }
+        },
+        {
+          "type": "text",
+          "text": " "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "#proof[\n  This is the proof of the example theorem.\n]"
+          }
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "We also provide "
+        },
+        {
+          "type": "text",
+          "text": "definition",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", "
+        },
+        {
+          "type": "text",
+          "text": "lemma",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", "
+        },
+        {
+          "type": "text",
+          "text": "remark",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", "
+        },
+        {
+          "type": "text",
+          "text": "example",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ", and "
+        },
+        {
+          "type": "text",
+          "text": "question",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "s among others. Here is an example of a definition:"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "\"Example Definition\""
+          }
+        ],
+        "hasBody": true,
+        "name": "definition"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "This is an example definition."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "\"Custom mathblock?\""
+          }
+        ],
+        "hasBody": true,
+        "name": "question"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "How do you define a custom mathblock?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#let answer = my-mathblock(\n  blocktitle: \"Answer\",\n  bodyfmt: text.with(style: \"italic\"),\n)"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "name": "answer"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "attrs": {
+            "tight": true
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "You can define a custom mathblock like this:"
+            }
+          ]
+        },
+        {
+          "type": "codeBlock",
+          "attrs": {
+            "language": "typst"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "#let answer = my-mathblock(\n  blocktitle: \"Answer\",\n  bodyfmt: text.with(style: \"italic\"),\n)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Similar as for the equations, the numbering of the theorems is determined by the section they are in. We can reference theorems by "
+        },
+        {
+          "type": "text",
+          "text": "@label",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " like this: "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@th:example"
+          }
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "To get a bibliography, we also add a citation "
+        },
+        {
+          "type": "rawInline",
+          "attrs": {
+            "source": "@Cooley65"
+          }
+        },
+        {
+          "type": "text",
+          "text": "."
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "50"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "\"bibliography.bib\""
+          }
+        ],
+        "hasBody": false,
+        "name": "bibliography"
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "// Create appendix section\n#show: appendices",
+        "tight": true
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 1
+      }
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "If you have appendices, you can add them after "
+        },
+        {
+          "type": "text",
+          "text": "#show: appendices",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": ". The appendices are started with an empty heading "
+        },
+        {
+          "type": "text",
+          "text": "=",
+          "marks": [
+            {
+              "type": "code"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " and will be numbered alphabetically. Any appendix can also have different subsections."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 2
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Appendix section"
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "100"
+          }
+        ],
+        "hasBody": false,
+        "name": "lorem"
+      }
+    }
+  ]
+}
