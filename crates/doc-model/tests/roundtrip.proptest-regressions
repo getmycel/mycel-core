@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7bc98ef27ed5fc5e431b2624c0d61c0d188cf4028a2873ed788ea0b53b38c017 # shrinks to p = Node { kind: "paragraph", attrs: {}, content: [Node { kind: "text", attrs: {}, content: [], text: Some("a"), marks: [Mark { kind: "underline", attrs: {} }] }], text: None, marks: [] }
+cc 1c33c075d15399c5abc54c799ea92a7630d8954d993ee8c9cd9c2d019d39a70d # shrinks to p = Node { kind: "paragraph", attrs: {}, content: [Node { kind: "text", attrs: {}, content: [], text: Some("- a"), marks: [Mark { kind: "strike", attrs: {} }] }], text: None, marks: [] }
+cc 0e519c08eedce409a2d96edae60d2b53ac432d22a85e05abf96e14fa534ec826 # shrinks to p = Node { kind: "paragraph", attrs: {}, content: [Node { kind: "text", attrs: {}, content: [], text: Some("/a"), marks: [Mark { kind: "bold", attrs: {} }] }], text: None, marks: [] }

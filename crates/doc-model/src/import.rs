@@ -1,0 +1,636 @@
+//! Typst markup → blocks.
+//!
+//! Recognized constructs become regular blocks. Everything else is kept
+//! verbatim as `rawTypst` / `rawInline` nodes, so importing is lossless in
+//! meaning: serializing the result compiles to the same document.
+
+use serde_json::Value;
+use typst_syntax::ast::{self, AstNode};
+use typst_syntax::{SyntaxKind, SyntaxNode};
+
+use crate::model::{FnArg, Mark, Node, Template, kind, mark};
+
+/// Parse Typst source into a `doc` node.
+///
+/// Never fails: unparseable or unsupported syntax is preserved as raw Typst.
+pub fn from_typst(source: &str) -> Node {
+    let root = typst_syntax::parse(source);
+    let children: Vec<&SyntaxNode> = root.children().collect();
+    let mut doc = Node::new(kind::DOC);
+    let rest = match detect_template(&children) {
+        Some((template, rest)) => {
+            if let Ok(value) = serde_json::to_value(template) {
+                doc.attrs.insert("template".into(), value);
+            }
+            rest
+        }
+        None => 0,
+    };
+    doc.content = blocks(&children[rest..], false);
+    doc
+}
+
+/// The full source text of a syntax node.
+fn src(node: &SyntaxNode) -> String {
+    node.full_text().to_string()
+}
+
+fn is_trivia(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), SyntaxKind::Space | SyntaxKind::Parbreak)
+}
+
+/// Recognize `#import "<pkg>": items` followed by `#show: name.with(..)` at
+/// the very top. Returns the template and the index of the first body node.
+fn detect_template(nodes: &[&SyntaxNode]) -> Option<(Template, usize)> {
+    let mut i = nodes.iter().position(|n| !is_trivia(n))?;
+    let import = expect_hash_expr(nodes, &mut i)?.cast::<ast::ModuleImport>()?;
+    let ast::Expr::Str(package) = import.source() else { return None };
+    let package = package.get().to_string();
+    if !package.starts_with('@') || import.new_name().is_some() {
+        return None;
+    }
+    let items = match import.imports()? {
+        ast::Imports::Wildcard => vec!["*".to_string()],
+        ast::Imports::Items(items) => items
+            .iter()
+            .map(|item| match item {
+                ast::ImportItem::Simple(path) => Some(src(path.to_untyped())),
+                ast::ImportItem::Renamed(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+
+    while nodes.get(i).is_some_and(|n| is_trivia(n)) {
+        i += 1;
+    }
+    let show = expect_hash_expr(nodes, &mut i)?.cast::<ast::ShowRule>()?;
+    if show.selector().is_some() {
+        return None;
+    }
+    let (name, args) = match show.transform() {
+        ast::Expr::Ident(ident) => (ident.get().to_string(), Vec::new()),
+        ast::Expr::FuncCall(call) => {
+            let ast::Expr::FieldAccess(access) = call.callee() else { return None };
+            let ast::Expr::Ident(target) = access.target() else { return None };
+            if access.field().get() != "with" {
+                return None;
+            }
+            (target.get().to_string(), fn_args(call.args())?.0)
+        }
+        _ => return None,
+    };
+    if !(items.iter().any(|item| *item == name || item == "*")) {
+        return None;
+    }
+    Some((Template { package, items, name, args }, i))
+}
+
+/// At `nodes[*i]`, expect `#` followed by an expression; advance past both.
+fn expect_hash_expr<'a>(nodes: &[&'a SyntaxNode], i: &mut usize) -> Option<&'a SyntaxNode> {
+    if nodes.get(*i)?.kind() != SyntaxKind::Hash {
+        return None;
+    }
+    let expr = nodes.get(*i + 1)?;
+    *i += 2;
+    Some(expr)
+}
+
+/// Positional/named arguments plus trailing content blocks (`f(..)[a][b]`).
+/// Returns `None` for argument spreads, which the block model cannot hold.
+fn fn_args(args: ast::Args<'_>) -> Option<(Vec<FnArg>, Vec<ast::ContentBlock<'_>>)> {
+    let mut list = Vec::new();
+    let mut trailing = Vec::new();
+    let mut in_parens = false;
+    for child in args.to_untyped().children() {
+        match child.kind() {
+            SyntaxKind::LeftParen => in_parens = true,
+            SyntaxKind::RightParen => in_parens = false,
+            // Content blocks after `)` (or without parentheses) are bodies.
+            SyntaxKind::ContentBlock if !in_parens => trailing.push(child.cast()?),
+            SyntaxKind::Spread => return None,
+            SyntaxKind::Named => {
+                let named = child.cast::<ast::Named>()?;
+                list.push(FnArg {
+                    name: Some(named.name().get().to_string()),
+                    value: src(named.expr().to_untyped()),
+                });
+            }
+            _ => {
+                if child.cast::<ast::Expr>().is_some() {
+                    list.push(FnArg { name: None, value: src(child) });
+                }
+            }
+        }
+    }
+    Some((list, trailing))
+}
+
+// ---- blocks -----------------------------------------------------------------
+
+/// What separated the last block from what follows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sep {
+    /// Nothing yet (or only spaces on the same line).
+    None,
+    /// A single newline: the blocks share a paragraph context in Typst, so
+    /// the previous block is marked `tight` to keep it that way.
+    Newline,
+    /// A blank line.
+    Parbreak,
+}
+
+/// Accumulates blocks while walking a markup sequence.
+struct Blocks<'a> {
+    out: Vec<Node>,
+    para: Vec<&'a SyntaxNode>,
+    sep: Sep,
+    /// Whether the last block is a raw statement that a following raw
+    /// statement on the next line should be merged into.
+    joinable: bool,
+    /// Whether these blocks are the body of a list item.
+    list_item: bool,
+}
+
+impl Blocks<'_> {
+    fn new(list_item: bool) -> Self {
+        Self { out: Vec::new(), para: Vec::new(), sep: Sep::None, joinable: false, list_item }
+    }
+
+    /// Push a finished block, recording how it is separated from the previous one.
+    fn push(&mut self, block: Node) {
+        let is_raw = block.kind == kind::RAW_TYPST;
+        if is_raw
+            && self.joinable
+            && self.sep == Sep::Newline
+            && let Some(last) = self.out.last_mut()
+            && last.kind == kind::RAW_TYPST
+        {
+            let merged = format!(
+                "{}\n{}",
+                last.str_attr("source").unwrap_or_default(),
+                block.str_attr("source").unwrap_or_default()
+            );
+            last.attrs.insert("source".into(), Value::String(merged));
+        } else {
+            // Inside list items, nested lists always follow on the next
+            // line (the serializer does the same), so they need no flag.
+            let breaks_anyway = self.list_item
+                && matches!(
+                    block.kind.as_str(),
+                    kind::BULLET_LIST | kind::ORDERED_LIST | kind::TASK_LIST
+                );
+            if self.sep == Sep::Newline
+                && !breaks_anyway
+                && let Some(last) = self.out.last_mut()
+            {
+                last.attrs.insert("tight".into(), Value::Bool(true));
+            }
+            self.out.push(block);
+        }
+        self.joinable = is_raw;
+        self.sep = Sep::None;
+    }
+
+    /// Turn the paragraph buffer into a paragraph block.
+    fn flush(&mut self) {
+        let mut trailing_newline = false;
+        while let Some(last) = self.para.last().filter(|n| n.kind() == SyntaxKind::Space) {
+            trailing_newline |= last.leaf_text().contains('\n');
+            self.para.pop();
+        }
+        if !self.para.is_empty() {
+            let content = inline(&self.para, &[]);
+            self.para.clear();
+            if !content.is_empty() {
+                self.push(Node::new(kind::PARAGRAPH).with(content));
+                if trailing_newline {
+                    self.sep = Sep::Newline;
+                }
+            }
+        }
+    }
+
+    /// Flush the paragraph, then push a block.
+    fn block(&mut self, block: Node) {
+        self.flush();
+        self.push(block);
+    }
+}
+
+/// Convert a markup node sequence into blocks.
+///
+/// With `list_item`, the nodes are a list item body: content on the first
+/// line stays inline even if it is a lone `#call(..)` (`- #lorem(10)`).
+fn blocks(nodes: &[&SyntaxNode], list_item: bool) -> Vec<Node> {
+    let mut b = Blocks::new(list_item);
+    let mut i = 0;
+    while i < nodes.len() {
+        let node = nodes[i];
+        match node.kind() {
+            SyntaxKind::Parbreak => {
+                b.flush();
+                b.sep = Sep::Parbreak;
+            }
+            SyntaxKind::Space if b.para.is_empty() => {
+                if node.leaf_text().contains('\n') && b.sep != Sep::Parbreak {
+                    b.sep = Sep::Newline;
+                }
+            }
+            // A label right after a block (same line) labels that block.
+            SyntaxKind::Label
+                if b.para.is_empty()
+                    && b.sep == Sep::None
+                    && b.out.last().is_some_and(|n| !n.attrs.contains_key("label")) =>
+            {
+                if let Some(last) = b.out.last_mut() {
+                    last.attrs.insert("label".into(), Value::String(src(node)));
+                }
+            }
+            SyntaxKind::Shebang => b.block(raw_block(&src(node))),
+            SyntaxKind::Heading => b.block(heading(node)),
+            SyntaxKind::ListItem | SyntaxKind::EnumItem => {
+                b.flush();
+                push_list_item(&mut b, node);
+            }
+            SyntaxKind::Raw if node.cast::<ast::Raw>().is_some_and(ast::Raw::block) => {
+                b.block(code_block(node));
+            }
+            SyntaxKind::Equation if node.cast::<ast::Equation>().is_some_and(ast::Equation::block) => {
+                b.block(Node::new(kind::MATH_BLOCK).attr("src", math_src(node)));
+            }
+            SyntaxKind::Hash => {
+                let end = expr_end(nodes, i);
+                let first_line = list_item && b.out.is_empty();
+                if b.para.is_empty() && !first_line && at_line_end(nodes, end) {
+                    let source = src_range(&nodes[i..end]);
+                    let block = nodes
+                        .get(i + 1)
+                        .map_or_else(|| raw_block(&source), |expr| code_expr_block(expr, &source));
+                    b.block(block);
+                } else {
+                    b.para.extend_from_slice(&nodes[i..end]);
+                }
+                i = end;
+                continue;
+            }
+            SyntaxKind::LineComment | SyntaxKind::BlockComment | SyntaxKind::TermItem
+                if b.para.is_empty() && at_line_end(nodes, i + 1) =>
+            {
+                b.block(raw_block(&src(node)));
+            }
+            _ => b.para.push(node),
+        }
+        i += 1;
+    }
+    b.flush();
+    b.out
+}
+
+/// Index after the embedded expression starting with `#` at `i`, including a
+/// trailing semicolon and a trailing `// comment` on the same line.
+fn expr_end(nodes: &[&SyntaxNode], i: usize) -> usize {
+    let mut end = (i + 2).min(nodes.len());
+    if nodes.get(end).is_some_and(|n| n.kind() == SyntaxKind::Semicolon) {
+        end += 1;
+    }
+    let same_line_space =
+        |n: &&SyntaxNode| n.kind() == SyntaxKind::Space && !n.leaf_text().contains('\n');
+    if nodes.get(end).is_some_and(same_line_space)
+        && nodes.get(end + 1).is_some_and(|n| n.kind() == SyntaxKind::LineComment)
+    {
+        end += 2;
+    }
+    end
+}
+
+/// Whether position `i` is the end of a line (or of the markup).
+fn at_line_end(nodes: &[&SyntaxNode], i: usize) -> bool {
+    match nodes.get(i) {
+        None => true,
+        Some(n) => {
+            n.kind() == SyntaxKind::Parbreak
+                || (n.kind() == SyntaxKind::Space && n.leaf_text().contains('\n'))
+        }
+    }
+}
+
+fn src_range(nodes: &[&SyntaxNode]) -> String {
+    nodes.iter().map(|n| src(n)).collect()
+}
+
+fn raw_block(source: &str) -> Node {
+    Node::new(kind::RAW_TYPST).attr("source", source)
+}
+
+fn heading(node: &SyntaxNode) -> Node {
+    let Some(heading) = node.cast::<ast::Heading>() else { return raw_block(&src(node)) };
+    let body: Vec<&SyntaxNode> = heading.body().to_untyped().children().collect();
+    Node::new(kind::HEADING)
+        .attr("level", heading.depth().get())
+        .with(inline(&trim_spaces(&body), &[]))
+}
+
+fn trim_spaces<'a>(nodes: &[&'a SyntaxNode]) -> Vec<&'a SyntaxNode> {
+    let start = nodes.iter().position(|n| n.kind() != SyntaxKind::Space).unwrap_or(nodes.len());
+    let end = nodes.iter().rposition(|n| n.kind() != SyntaxKind::Space).map_or(start, |e| e + 1);
+    nodes[start..end].to_vec()
+}
+
+fn push_list_item(b: &mut Blocks<'_>, node: &SyntaxNode) {
+    let (list_kind, number, body) = if let Some(item) = node.cast::<ast::ListItem>() {
+        (kind::BULLET_LIST, None, item.body())
+    } else if let Some(item) = node.cast::<ast::EnumItem>() {
+        (kind::ORDERED_LIST, item.number(), item.body())
+    } else {
+        b.push(raw_block(&src(node)));
+        return;
+    };
+
+    let children: Vec<&SyntaxNode> = body.to_untyped().children().collect();
+    let mut content = blocks(&children, true);
+    if content.first().is_none_or(|n| n.kind != kind::PARAGRAPH) {
+        content.insert(0, Node::new(kind::PARAGRAPH));
+    }
+
+    let (list_kind, item) = match (list_kind, strip_task_marker(&mut content[0])) {
+        (kind::BULLET_LIST, Some(checked)) => (
+            kind::TASK_LIST,
+            Node::new(kind::TASK_ITEM).attr("checked", checked).with(content),
+        ),
+        (list_kind, _) => (list_kind, Node::new(kind::LIST_ITEM).with(content)),
+    };
+
+    // Consecutive items form one list (Typst joins them even across blank
+    // lines; a blank line only makes the list non-tight).
+    if b.para.is_empty()
+        && let Some(list) = b.out.last_mut().filter(|l| l.kind == list_kind)
+    {
+        list.content.push(item);
+        b.sep = Sep::None;
+        return;
+    }
+    let mut list = Node::new(list_kind).with(vec![item]);
+    if list_kind == kind::ORDERED_LIST {
+        list = list.attr("start", number.unwrap_or(1));
+    }
+    b.push(list);
+}
+
+/// If a paragraph starts with `[ ] ` or `[x] `, remove it and return the
+/// checked state.
+fn strip_task_marker(paragraph: &mut Node) -> Option<bool> {
+    let first = paragraph.content.first_mut()?;
+    if first.kind != kind::TEXT || !first.marks.is_empty() {
+        return None;
+    }
+    let text = first.text.as_deref()?;
+    let (checked, rest) = ["[ ]", "[x]", "[X]"].iter().find_map(|marker| {
+        let rest = text.strip_prefix(marker)?;
+        (rest.is_empty() || rest.starts_with(' ')).then(|| (*marker != "[ ]", rest))
+    })?;
+    let rest = rest.strip_prefix(' ').unwrap_or(rest).to_string();
+    if rest.is_empty() {
+        paragraph.content.remove(0);
+    } else {
+        first.text = Some(rest);
+    }
+    Some(checked)
+}
+
+fn code_block(node: &SyntaxNode) -> Node {
+    let Some(raw) = node.cast::<ast::Raw>() else { return raw_block(&src(node)) };
+    let text = raw.lines().map(|line| line.get().to_string()).collect::<Vec<_>>().join("\n");
+    let mut block = Node::new(kind::CODE_BLOCK)
+        .attr("language", raw.lang().map_or(Value::Null, |l| Value::String(l.get().to_string())));
+    if !text.is_empty() {
+        block.content.push(Node::text(text, Vec::new()));
+    }
+    block
+}
+
+fn math_src(node: &SyntaxNode) -> String {
+    node.children()
+        .find(|c| c.kind() == SyntaxKind::Math)
+        .map(|m| src(m).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// A standalone `#expr` on its own line.
+fn code_expr_block(expr: &SyntaxNode, source: &str) -> Node {
+    // `#strong[..]`, `#link(..)[..]` etc. alone on a line are still inline
+    // content: a paragraph, not a function block.
+    let mut content = Vec::new();
+    if inline_call(expr, &[], &mut content) {
+        return Node::new(kind::PARAGRAPH).with(content);
+    }
+    let Some(call) = expr.cast::<ast::FuncCall>() else { return raw_block(source) };
+    let callee = call.callee();
+    let is_name = matches!(callee, ast::Expr::Ident(_) | ast::Expr::FieldAccess(_));
+    let Some((args, trailing)) = fn_args(call.args()).filter(|_| is_name) else {
+        return raw_block(source);
+    };
+    let name = src(callee.to_untyped());
+
+    match (name.as_str(), args.as_slice(), trailing.as_slice()) {
+        ("line", [FnArg { name: Some(n), value }], []) if n == "length" && value == "100%" => {
+            Node::new(kind::HORIZONTAL_RULE)
+        }
+        ("quote", [FnArg { name: Some(n), value }], [body]) if n == "block" && value == "true" => {
+            Node::new(kind::BLOCKQUOTE).with(body_blocks(*body))
+        }
+        ("image", _, []) => image(&args).unwrap_or_else(|| raw_block(source)),
+        (_, _, []) => function_block(&name, &args, None),
+        (_, _, [body]) => {
+            let block = function_block(&name, &args, Some(body_blocks(*body)));
+            // `#align(right)[text]` on one line: keep the body inline, since
+            // the whitespace a multi-line body adds can change the result.
+            if src(body.to_untyped()).contains('\n') { block } else { block.attr("inline", true) }
+        }
+        _ => raw_block(source),
+    }
+}
+
+fn body_blocks(body: ast::ContentBlock<'_>) -> Vec<Node> {
+    let children: Vec<&SyntaxNode> = body.body().to_untyped().children().collect();
+    blocks(&children, false)
+}
+
+fn function_block(name: &str, args: &[FnArg], body: Option<Vec<Node>>) -> Node {
+    let node = Node::new(kind::FUNCTION_BLOCK)
+        .attr("name", name)
+        .attr("args", serde_json::to_value(args).unwrap_or(Value::Null))
+        .attr("hasBody", body.is_some());
+    match body {
+        Some(content) => node.with(content),
+        None => node,
+    }
+}
+
+/// `#image("src", alt: "...", width: ...)`, if it only uses those arguments.
+fn image(args: &[FnArg]) -> Option<Node> {
+    let mut node = Node::new(kind::IMAGE);
+    for arg in args {
+        match arg.name.as_deref() {
+            None if node.str_attr("src").is_none() => {
+                node = node.attr("src", parse_str(&arg.value)?);
+            }
+            Some("alt") => node = node.attr("alt", parse_str(&arg.value)?),
+            Some("width") => node = node.attr("width", arg.value.clone()),
+            _ => return None,
+        }
+    }
+    node.str_attr("src").is_some().then_some(node)
+}
+
+/// The value of a Typst string literal.
+fn parse_str(code: &str) -> Option<String> {
+    let root = typst_syntax::parse_code(code);
+    let expr = root.children().find_map(SyntaxNode::cast::<ast::Str>)?;
+    (src(expr.to_untyped()) == code.trim()).then(|| expr.get().to_string())
+}
+
+// ---- inline -----------------------------------------------------------------
+
+/// Convert inline markup nodes into text/atom nodes with `marks` applied.
+fn inline(nodes: &[&SyntaxNode], marks: &[Mark]) -> Vec<Node> {
+    let mut out = Vec::new();
+    inline_into(nodes, marks, &mut out);
+    out
+}
+
+fn inline_into(nodes: &[&SyntaxNode], marks: &[Mark], out: &mut Vec<Node>) {
+    let mut i = 0;
+    while i < nodes.len() {
+        let node = nodes[i];
+        match node.kind() {
+            SyntaxKind::Text | SyntaxKind::SmartQuote | SyntaxKind::Colon => {
+                push_text(out, node.leaf_text(), marks);
+            }
+            // `~`, `--`, `...` stand for characters (no-break space, en dash,
+            // ellipsis): import what they mean.
+            SyntaxKind::Shorthand => match node.cast::<ast::Shorthand>() {
+                Some(shorthand) => push_text(out, &shorthand.get().to_string(), marks),
+                None => push_text(out, node.leaf_text(), marks),
+            },
+            // Spaces right after a line break are not rendered.
+            SyntaxKind::Space if out.last().is_some_and(|n| n.kind == kind::HARD_BREAK) => {}
+            SyntaxKind::Space => push_text(out, " ", marks),
+            SyntaxKind::Escape => push_text(out, &unescape(node.leaf_text()), marks),
+            SyntaxKind::Linebreak => out.push(atom(Node::new(kind::HARD_BREAK), marks)),
+            SyntaxKind::Strong | SyntaxKind::Emph => {
+                let mark_kind = if node.kind() == SyntaxKind::Strong { mark::BOLD } else { mark::ITALIC };
+                if let Some(body) = node.children().find(|c| c.kind() == SyntaxKind::Markup) {
+                    let children: Vec<&SyntaxNode> = body.children().collect();
+                    inline_into(&children, &with_mark(marks, Mark::new(mark_kind)), out);
+                }
+            }
+            SyntaxKind::Raw => match inline_code(node) {
+                Some(text) => push_text(out, &text, &with_mark(marks, Mark::new(mark::CODE))),
+                None => out.push(atom(raw_inline(&src(node)), marks)),
+            },
+            SyntaxKind::Link => {
+                let url = node.leaf_text().to_string();
+                push_text(out, &url, &with_mark(marks, Mark::link(url.clone())));
+            }
+            SyntaxKind::Equation => {
+                out.push(atom(Node::new(kind::MATH_INLINE).attr("src", math_src(node)), marks));
+            }
+            SyntaxKind::Hash => {
+                let end = expr_end(nodes, i);
+                let handled = nodes
+                    .get(i + 1)
+                    .is_some_and(|expr| inline_call(expr, marks, out));
+                if !handled {
+                    out.push(atom(raw_inline(&src_range(&nodes[i..end])), marks));
+                }
+                i = end;
+                continue;
+            }
+            _ => out.push(atom(raw_inline(&src(node)), marks)),
+        }
+        i += 1;
+    }
+}
+
+/// `#strong[..]`, `#emph[..]`, `#underline[..]`, `#strike[..]`,
+/// `#link("..")[..]` and `#raw("..")` become marks.
+fn inline_call(expr: &SyntaxNode, marks: &[Mark], out: &mut Vec<Node>) -> bool {
+    let Some(call) = expr.cast::<ast::FuncCall>() else { return false };
+    let ast::Expr::Ident(callee) = call.callee() else { return false };
+    let Some((args, trailing)) = fn_args(call.args()) else { return false };
+    let mark = match (callee.as_str(), args.as_slice(), trailing.as_slice()) {
+        ("strong", [], [_]) => Mark::new(mark::BOLD),
+        ("emph", [], [_]) => Mark::new(mark::ITALIC),
+        ("underline", [], [_]) => Mark::new(mark::UNDERLINE),
+        ("strike", [], [_]) => Mark::new(mark::STRIKE),
+        ("link", [FnArg { name: None, value }], [_]) => match parse_str(value) {
+            Some(href) => Mark::link(href),
+            None => return false,
+        },
+        ("raw", [FnArg { name: None, value }], []) => {
+            let Some(text) = parse_str(value) else { return false };
+            push_text(out, &text, &with_mark(marks, Mark::new(mark::CODE)));
+            return true;
+        }
+        _ => return false,
+    };
+    let Some(block) = trailing.first() else { return false };
+    let children: Vec<&SyntaxNode> = block.body().to_untyped().children().collect();
+    inline_into(&children, &with_mark(marks, mark), out);
+    true
+}
+
+/// The text of single-backtick inline raw (`` `code` ``), if it is that.
+fn inline_code(node: &SyntaxNode) -> Option<String> {
+    let raw = node.cast::<ast::Raw>()?;
+    let delim = node.children().next()?;
+    if raw.block() || raw.lang().is_some() || delim.leaf_text() != "`" {
+        return None;
+    }
+    Some(raw.lines().map(|l| l.get().to_string()).collect::<Vec<_>>().join("\n"))
+}
+
+/// An inline atom carrying the surrounding marks.
+fn atom(mut node: Node, marks: &[Mark]) -> Node {
+    node.marks = marks.to_vec();
+    node
+}
+
+fn raw_inline(source: &str) -> Node {
+    Node::new(kind::RAW_INLINE).attr("source", source)
+}
+
+/// `marks` plus `mark`, in canonical order.
+fn with_mark(marks: &[Mark], mark: Mark) -> Vec<Mark> {
+    let mut marks = marks.to_vec();
+    if !marks.contains(&mark) {
+        marks.push(mark);
+        marks.sort_by_key(Mark::rank);
+    }
+    marks
+}
+
+/// Append text, merging with the previous text node if the marks match.
+fn push_text(out: &mut Vec<Node>, text: &str, marks: &[Mark]) {
+    if let Some(last) = out.last_mut()
+        && last.kind == kind::TEXT
+        && last.marks == marks
+        && let Some(existing) = last.text.as_mut()
+    {
+        existing.push_str(text);
+        return;
+    }
+    out.push(Node::text(text, marks.to_vec()));
+}
+
+/// `\x` → `x`, `\u{1F600}` → 😀.
+fn unescape(escape: &str) -> String {
+    let body = escape.strip_prefix('\\').unwrap_or(escape);
+    if let Some(hex) = body.strip_prefix("u{").and_then(|h| h.strip_suffix('}')) {
+        return u32::from_str_radix(hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .map_or_else(|| escape.to_string(), String::from);
+    }
+    body.to_string()
+}

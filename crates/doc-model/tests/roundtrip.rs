@@ -1,0 +1,343 @@
+//! Round-trip tests between blocks and Typst.
+#![expect(clippy::expect_used, reason = "test helpers fail loudly by design")]
+//!
+//! The strongest check is semantic: a Typst document imported into blocks and
+//! serialized again must *render identically* (same SVG pages) to the original.
+
+use mycel_doc_model::{FnArg, Mark, Node, Template, from_typst, kind, mark, to_typst};
+use mycel_world::Engine;
+use pretty_assertions::assert_eq;
+
+fn render(source: &str) -> Vec<String> {
+    let mut engine = Engine::new();
+    engine.world.set_main(source);
+    let out = engine.compile();
+    assert!(out.ok, "does not compile: {:?}\n---\n{source}", out.diagnostics);
+    out.pages
+}
+
+fn typ(doc: &Node) -> String {
+    to_typst(doc).expect("serializes").source
+}
+
+fn text(s: &str) -> Node {
+    Node::text(s, vec![])
+}
+
+fn marked(s: &str, marks: &[&str]) -> Node {
+    Node::text(s, marks.iter().map(|m| Mark::new(m)).collect())
+}
+
+fn para(content: Vec<Node>) -> Node {
+    Node::new(kind::PARAGRAPH).with(content)
+}
+
+fn doc(content: Vec<Node>) -> Node {
+    Node::new(kind::DOC).with(content)
+}
+
+/// blocks → typ → blocks gives back the same blocks.
+fn assert_blocks_round_trip(original: &Node) {
+    let source = typ(original);
+    let imported = from_typst(&source);
+    assert_eq!(imported.without_ids(), original.clone().without_ids(), "via:\n{source}");
+}
+
+/// typ → blocks → typ renders identically, and is stable after one pass.
+fn assert_typst_round_trip(source: &str) {
+    let blocks = from_typst(source);
+    let once = typ(&blocks);
+    assert_eq!(render(&once), render(source), "rendering changed; serialized:\n{once}");
+    let twice = typ(&from_typst(&once));
+    assert_eq!(twice, once, "not stable after one round trip");
+}
+
+// ---- serializer output ------------------------------------------------------
+
+#[test]
+fn serializer_should_emit_plain_typst_for_common_blocks() {
+    let d = doc(vec![
+        Node::new(kind::HEADING).attr("level", 2).with(vec![text("Intro")]),
+        para(vec![text("Hello "), marked("bold", &[mark::BOLD]), text(" world.")]),
+        Node::new(kind::BULLET_LIST).with(vec![
+            Node::new(kind::LIST_ITEM).with(vec![para(vec![text("one")])]),
+            Node::new(kind::LIST_ITEM).with(vec![para(vec![text("two")])]),
+        ]),
+    ]);
+    assert_eq!(typ(&d), "== Intro\n\nHello *bold* world.\n\n- one\n- two\n");
+}
+
+#[test]
+fn serializer_should_escape_markup_characters() {
+    let d = doc(vec![para(vec![text("50% of #tags cost $5 * 2 [maybe] <x> @me ~ a_b `c` // no")])]);
+    let source = typ(&d);
+    assert_eq!(source, "50% of \\#tags cost \\$5 \\* 2 \\[maybe\\] \\<x> \\@me \\~ a\\_b \\`c\\` \\// no\n");
+    assert_blocks_round_trip(&d);
+}
+
+#[test]
+fn serializer_should_escape_line_start_markers() {
+    for start in ["- not a list", "+ not an enum", "= not a heading", "12. not numbered", "/ not a term"] {
+        let d = doc(vec![para(vec![text(start)])]);
+        assert_blocks_round_trip(&d);
+    }
+}
+
+#[test]
+fn serializer_should_use_functions_for_mid_word_marks() {
+    let d = doc(vec![para(vec![text("un"), marked("believ", &[mark::BOLD]), text("able")])]);
+    assert_eq!(typ(&d), "un#strong[believ]able\n");
+    assert_blocks_round_trip(&d);
+}
+
+#[test]
+fn serializer_should_not_let_text_continue_a_code_expression() {
+    let d = doc(vec![para(vec![
+        marked("x", &[mark::UNDERLINE]),
+        text(".field (call) and more"),
+    ])]);
+    assert_blocks_round_trip(&d);
+    render(&typ(&d));
+}
+
+#[test]
+fn serializer_should_emit_template_header() {
+    let mut d = doc(vec![para(vec![text("Body")])]);
+    let template = Template {
+        package: "@preview/charged-ieee:0.1.4".into(),
+        items: vec!["ieee".into()],
+        name: "ieee".into(),
+        args: vec![FnArg { name: Some("title".into()), value: "[A paper]".into() }],
+    };
+    d.attrs.insert("template".into(), serde_json::to_value(&template).unwrap());
+    assert_eq!(
+        typ(&d),
+        "#import \"@preview/charged-ieee:0.1.4\": ieee\n#show: ieee.with(\n  title: [A paper],\n)\n\nBody\n"
+    );
+    assert_blocks_round_trip(&d);
+}
+
+#[test]
+fn serializer_should_record_block_spans() {
+    let d = doc(vec![
+        Node::new(kind::HEADING).attr("level", 1).attr("id", "h").with(vec![text("T")]),
+        para(vec![text("Body")]).attr("id", "p"),
+    ]);
+    let out = to_typst(&d).unwrap();
+    let span = |id: &str| out.spans.iter().find(|s| s.id.as_deref() == Some(id)).unwrap();
+    assert_eq!(&out.source[span("h").start..span("h").end], "= T");
+    assert_eq!(&out.source[span("p").start..span("p").end], "Body");
+}
+
+// ---- blocks → typ → blocks ----------------------------------------------------
+
+#[test]
+fn rich_document_should_round_trip_through_typst() {
+    let d = doc(vec![
+        Node::new(kind::HEADING).attr("level", 1).with(vec![text("Title "), marked("x", &[mark::ITALIC])]),
+        para(vec![
+            text("Mix "),
+            marked("bold", &[mark::BOLD]),
+            text(" "),
+            marked("both", &[mark::BOLD, mark::ITALIC]),
+            text(", "),
+            marked("code()", &[mark::CODE]),
+            text(", "),
+            Node::text("a link", vec![Mark::link("https://typst.app")]),
+            text(" and "),
+            Node::text("https://example.com", vec![Mark::link("https://example.com")]),
+            text(" plus "),
+            Node::new(kind::MATH_INLINE).attr("src", "x^2"),
+            Node::new(kind::HARD_BREAK),
+            text("next line with "),
+            marked("under", &[mark::UNDERLINE]),
+            text(" and "),
+            marked("struck", &[mark::STRIKE]),
+            text("."),
+        ]),
+        Node::new(kind::ORDERED_LIST).attr("start", 3).with(vec![
+            Node::new(kind::LIST_ITEM).with(vec![para(vec![text("three")])]),
+            Node::new(kind::LIST_ITEM).with(vec![
+                para(vec![text("four")]),
+                Node::new(kind::BULLET_LIST).with(vec![Node::new(kind::LIST_ITEM)
+                    .with(vec![para(vec![text("nested")])])]),
+            ]),
+        ]),
+        Node::new(kind::TASK_LIST).with(vec![
+            Node::new(kind::TASK_ITEM).attr("checked", false).with(vec![para(vec![text("todo")])]),
+            Node::new(kind::TASK_ITEM).attr("checked", true).with(vec![para(vec![text("done")])]),
+        ]),
+        Node::new(kind::BLOCKQUOTE).with(vec![para(vec![text("Quoted.")])]),
+        Node::new(kind::CODE_BLOCK).attr("language", "rust").with(vec![text("fn main() {\n    let x = `a`;\n}")]),
+        Node::new(kind::HORIZONTAL_RULE),
+        Node::new(kind::MATH_BLOCK).attr("src", "sum_(i=0)^n i"),
+        Node::new(kind::FUNCTION_BLOCK)
+            .attr("name", "figure")
+            .attr("args", serde_json::json!([{ "name": "caption", "value": "[A table]" }]))
+            .attr("hasBody", true)
+            .with(vec![para(vec![text("Figure body")])]),
+        Node::new(kind::FUNCTION_BLOCK)
+            .attr("name", "v")
+            .attr("args", serde_json::json!([{ "name": null, "value": "1em" }]))
+            .attr("hasBody", false),
+        Node::new(kind::RAW_TYPST).attr("source", "#set text(fill: blue)\n#let x = 1"),
+    ]);
+    assert_blocks_round_trip(&d);
+    render(&typ(&d));
+}
+
+// ---- typ → blocks → typ (semantic) -----------------------------------------------
+
+#[test]
+fn typical_document_should_render_identically_after_round_trip() {
+    assert_typst_round_trip(
+        r#"#set page(width: 12cm, height: auto)
+#set heading(numbering: "1.")
+= Introduction
+This is *strong*, _emph_ and `code`. An escaped \@ sign and a #box[box].
+
+- one
+  - nested *x*
+- two
+
++ first
++ second
+
+#quote(block: true)[
+  To be or not to be.
+]
+
+$ a^2 + b^2 = c^2 $
+
+```python
+print("hi")
+```
+
+#figure(caption: [Caption])[
+  #rect(width: 2cm)
+]
+#line(length: 100%)
+Ending -- with shorthands... and "quotes".
+"#,
+    );
+}
+
+#[test]
+fn template_document_should_round_trip() {
+    let source = r#"#import "@local/tpl:0.1.0": conf
+#show: conf.with(title: [Hello])
+
+Body text.
+"#;
+    let blocks = from_typst(source);
+    let template: Template =
+        serde_json::from_value(blocks.attrs["template"].clone()).expect("template detected");
+    assert_eq!(template.name, "conf");
+    assert_eq!(template.args, vec![FnArg { name: Some("title".into()), value: "[Hello]".into() }]);
+    let again = from_typst(&typ(&blocks));
+    assert_eq!(again, blocks);
+}
+
+#[test]
+fn unknown_syntax_should_be_kept_as_raw_typst() {
+    let source = "#for i in range(3) [Item #i ]\n\nText with #emoji.face inline.\n";
+    let blocks = from_typst(source);
+    assert_eq!(blocks.content[0].kind, kind::RAW_TYPST);
+    assert!(blocks.content[1].content.iter().any(|n| n.kind == kind::RAW_INLINE));
+    assert_typst_round_trip(source);
+}
+
+#[test]
+fn task_list_should_import_from_bracket_syntax() {
+    let blocks = from_typst("- [ ] buy milk\n- [x] write spike\n");
+    let list = &blocks.content[0];
+    assert_eq!(list.kind, kind::TASK_LIST);
+    assert_eq!(list.content[1].attrs["checked"], true);
+    assert_eq!(list.content[0].content[0].content[0].text.as_deref(), Some("buy milk"));
+}
+
+// ---- property test ----------------------------------------------------------------
+
+mod property {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_text() -> impl Strategy<Value = String> {
+        // Words drawn from tricky characters; single spaces between words
+        // (Typst collapses whitespace, so runs of spaces are normalized).
+        let word = prop::collection::vec(
+            prop::sample::select(vec![
+                'a', 'b', 'Z', '1', '9', '.', '-', '+', '=', '/', '*', '_', '#', '$', '[', ']',
+                '<', '>', '@', '~', '`', '\\', '"', '\'', ':', 'h', '(', ')', 'ä', '中', '\u{a0}', '–',
+            ]),
+            1..6,
+        )
+        .prop_map(|chars| chars.into_iter().collect::<String>());
+        prop::collection::vec(word, 1..5).prop_map(|words| words.join(" "))
+    }
+
+    fn arb_marks() -> impl Strategy<Value = Vec<&'static str>> {
+        prop::sample::subsequence(vec![mark::BOLD, mark::ITALIC, mark::UNDERLINE, mark::STRIKE], 0..3)
+    }
+
+    fn arb_paragraph() -> impl Strategy<Value = Node> {
+        prop::collection::vec((arb_text(), arb_marks()), 1..5).prop_map(|runs| {
+            let mut content: Vec<Node> = Vec::new();
+            for (text, marks) in runs {
+                let node = marked(&text, &marks);
+                // Merge adjacent runs with equal marks, as ProseMirror does.
+                match content.last_mut() {
+                    Some(Node { text: Some(existing), marks, .. }) if *marks == node.marks => {
+                        existing.push_str(&text);
+                    }
+                    _ => content.push(node),
+                }
+            }
+            para(content)
+        })
+    }
+
+    /// Typst trims spaces at the edges of a paragraph and of strong/emph.
+    fn normalizable(p: &Node) -> bool {
+        let first = p.content.first().and_then(|n| n.text.as_deref()).unwrap_or("");
+        let last = p.content.last().and_then(|n| n.text.as_deref()).unwrap_or("");
+        !first.starts_with(' ') && !last.ends_with(' ')
+    }
+
+    proptest! {
+        // Case count: PROPTEST_CASES (default 256).
+        #[test]
+        fn paragraphs_should_round_trip(p in arb_paragraph().prop_filter("edges", normalizable)) {
+            let d = doc(vec![p]);
+            let source = typ(&d);
+            let imported = from_typst(&source);
+            prop_assert_eq!(imported, d, "via:\n{}", source);
+        }
+    }
+}
+
+// ---- Tiptap interop ---------------------------------------------------------------
+
+/// JSON that went through the Tiptap schema (written by `bun test` in
+/// `packages/editor`) must serialize to exactly the same Typst as the
+/// importer's original output. Skipped if `bun test` has not run yet.
+#[test]
+fn tiptap_output_should_serialize_like_the_original() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/editor/test/fixtures");
+    let Ok(entries) = std::fs::read_dir(root.join("tiptap-out")) else {
+        eprintln!("skipped: run `bun test` in packages/editor first");
+        return;
+    };
+    let mut checked = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let read = |path: std::path::PathBuf| -> Node {
+            serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json")
+        };
+        let original = read(root.join(&name));
+        let through_tiptap = read(entry.path());
+        assert_eq!(typ(&through_tiptap), typ(&original), "{name:?}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+}

@@ -1,0 +1,25 @@
+[package]
+name = "mycel-doc-model"
+description = "Mycel block document model and Typst serializer/importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+typst-syntax.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+mycel-world.workspace = true
+proptest = "1"
+pretty_assertions = "1"
+ureq = "3"
+anyhow = "1"
+toml = "0.9"
+flate2 = "1"
+tar = "0.4"

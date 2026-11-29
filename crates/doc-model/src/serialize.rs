@@ -1,0 +1,694 @@
+//! Blocks → Typst markup.
+//!
+//! The output is plain Typst that compiles without Mycel. Every block's byte
+//! range is recorded in a [`BlockSpan`] so the preview can map a click (via
+//! Typst's source positions) back to the block that produced it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{FnArg, Mark, Node, Template, kind, mark};
+
+/// The result of [`to_typst`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Serialized {
+    /// The Typst source.
+    pub source: String,
+    /// Byte range of every serialized block, in document order (parents
+    /// after their children).
+    pub spans: Vec<BlockSpan>,
+}
+
+/// Where a block ended up in the Typst source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockSpan {
+    /// Child indices from the document root to the block.
+    pub path: Vec<usize>,
+    /// The block's `id` attribute, if the editor assigned one.
+    pub id: Option<String>,
+    /// Start byte offset (inclusive).
+    pub start: usize,
+    /// End byte offset (exclusive).
+    pub end: usize,
+}
+
+/// Why a document could not be serialized.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum SerializeError {
+    /// The root node is not a `doc`.
+    #[error("expected a `doc` node at the root, found `{0}`")]
+    NotADocument(String),
+    /// A node type this serializer does not know.
+    #[error("unknown node type `{kind}` at {path:?}")]
+    UnknownNode {
+        /// The node type.
+        kind: String,
+        /// Child indices from the root.
+        path: Vec<usize>,
+    },
+    /// The `template` attribute of the document is malformed.
+    #[error("invalid template attribute: {0}")]
+    InvalidTemplate(String),
+}
+
+/// Serialize a `doc` node to Typst.
+///
+/// # Errors
+/// Fails if the root is not a `doc`, a node type is unknown, or the template
+/// attribute is malformed.
+pub fn to_typst(doc: &Node) -> Result<Serialized, SerializeError> {
+    if doc.kind != kind::DOC {
+        return Err(SerializeError::NotADocument(doc.kind.clone()));
+    }
+    let mut w = Writer::default();
+    if let Some(value) = doc.attrs.get("template").filter(|v| !v.is_null()) {
+        let template: Template = serde_json::from_value(value.clone())
+            .map_err(|e| SerializeError::InvalidTemplate(e.to_string()))?;
+        w.template(&template);
+    }
+    w.blocks(&doc.content, &mut Vec::new())?;
+    if !w.out.ends_with('\n') {
+        w.out.push('\n');
+    }
+    Ok(Serialized { source: w.out, spans: w.spans })
+}
+
+/// What the last emitted token was, to avoid accidental continuation of an
+/// embedded code expression (`#strong[x].y` would be a field access).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum After {
+    #[default]
+    Markup,
+    /// Code ending in `)` or `]`: a following `(`, `[` or `.` would continue it.
+    Code,
+    /// Code ending in an identifier character: identifier characters continue it too.
+    CodeIdent,
+}
+
+#[derive(Default)]
+struct Writer {
+    out: String,
+    indent: usize,
+    spans: Vec<BlockSpan>,
+    after: After,
+    /// Whether the next text starts a line (where `- `, `= `, `1. ` are markers).
+    line_start: bool,
+}
+
+/// A list's marker style.
+#[derive(Clone, Copy)]
+enum ListStyle {
+    Bullet,
+    Ordered(u64),
+    Task,
+}
+
+impl Writer {
+    /// Push text that contains no newlines, verbatim.
+    fn raw(&mut self, s: &str) {
+        self.out.push_str(s);
+        self.after = After::Markup;
+        self.line_start = false;
+    }
+
+    /// Push code (possibly multi-line, continuation lines get indented).
+    fn code(&mut self, s: &str) {
+        self.lines(s);
+        self.after = match s.chars().last() {
+            Some(c) if is_ident_continue(c) => After::CodeIdent,
+            Some(_) => After::Code,
+            None => self.after,
+        };
+        self.line_start = false;
+    }
+
+    /// Push possibly multi-line text verbatim, indenting continuation lines.
+    fn lines(&mut self, s: &str) {
+        for (i, line) in s.split('\n').enumerate() {
+            if i > 0 {
+                self.newline();
+            }
+            self.out.push_str(line);
+        }
+        self.after = After::Markup;
+    }
+
+    fn newline(&mut self) {
+        self.out.push('\n');
+        self.out.extend(std::iter::repeat_n(' ', self.indent));
+        self.after = After::Markup;
+        self.line_start = true;
+    }
+
+    fn blank_line(&mut self) {
+        self.out.push('\n');
+        self.newline();
+    }
+
+    fn template(&mut self, t: &Template) {
+        let items = if t.items.is_empty() { t.name.clone() } else { t.items.join(", ") };
+        self.code(&format!("#import {}: {items}", typst_str(&t.package)));
+        self.newline();
+        if t.args.is_empty() {
+            self.code(&format!("#show: {}", t.name));
+        } else {
+            self.code(&format!("#show: {}.with(", t.name));
+            self.indent += 2;
+            for arg in &t.args {
+                self.newline();
+                self.code(&format!("{},", format_arg(arg)));
+            }
+            self.indent -= 2;
+            self.newline();
+            self.code(")");
+        }
+        self.out.push('\n');
+        self.after = After::Markup;
+    }
+
+    fn blocks(&mut self, nodes: &[Node], path: &mut Vec<usize>) -> Result<(), SerializeError> {
+        let mut previous: Option<&Node> = None;
+        for (i, node) in nodes.iter().enumerate() {
+            if is_empty_paragraph(node) {
+                continue;
+            }
+            match previous {
+                // Only the template header ends in a bare newline: add a blank line.
+                None if self.out.ends_with('\n') => self.out.push('\n'),
+                None => {}
+                // `tight`: the source had a single newline here, which Typst
+                // treats differently from a paragraph break.
+                Some(prev) if prev.bool_attr("tight") => self.newline(),
+                Some(_) => self.blank_line(),
+            }
+            previous = Some(node);
+            path.push(i);
+            self.block(node, path)?;
+            path.pop();
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, node: &Node, path: &mut Vec<usize>) -> Result<(), SerializeError> {
+        let start = self.out.len();
+        self.line_start = true;
+        match node.kind.as_str() {
+            kind::PARAGRAPH => self.inline(&node.content),
+            kind::HEADING => {
+                let level = node.u64_attr("level").unwrap_or(1).clamp(1, 6);
+                self.raw(&"=".repeat(usize::try_from(level).unwrap_or(1)));
+                self.raw(" ");
+                self.line_start = true;
+                self.inline(&node.content);
+            }
+            kind::BULLET_LIST => self.list(node, ListStyle::Bullet, path)?,
+            kind::ORDERED_LIST => {
+                self.list(node, ListStyle::Ordered(node.u64_attr("start").unwrap_or(1)), path)?;
+            }
+            kind::TASK_LIST => self.list(node, ListStyle::Task, path)?,
+            kind::BLOCKQUOTE => {
+                self.code("#quote(block: true)[");
+                self.body(&node.content, path)?;
+                self.code("]");
+            }
+            kind::CODE_BLOCK => self.code_block(node),
+            kind::HORIZONTAL_RULE => self.code("#line(length: 100%)"),
+            kind::IMAGE => self.image(node),
+            kind::MATH_BLOCK => {
+                let src = node.str_attr("src").unwrap_or_default().trim();
+                self.lines(&format!("$ {src} $"));
+            }
+            kind::RAW_TYPST => self.code(node.str_attr("source").unwrap_or_default()),
+            kind::FUNCTION_BLOCK => self.function(node, path)?,
+            other => {
+                return Err(SerializeError::UnknownNode { kind: other.into(), path: path.clone() });
+            }
+        }
+        if let Some(label) = node.str_attr("label").filter(|l| l.starts_with('<')) {
+            self.raw(" ");
+            self.raw(label);
+        }
+        self.spans.push(BlockSpan {
+            path: path.clone(),
+            id: node.str_attr("id").map(str::to_string),
+            start,
+            end: self.out.len(),
+        });
+        Ok(())
+    }
+
+    /// Nested block content between `[` and `]`.
+    fn body(&mut self, content: &[Node], path: &mut Vec<usize>) -> Result<(), SerializeError> {
+        if content.iter().all(is_empty_paragraph) {
+            return Ok(());
+        }
+        self.indent += 2;
+        self.newline();
+        self.blocks(content, path)?;
+        self.indent -= 2;
+        self.newline();
+        Ok(())
+    }
+
+    fn list(
+        &mut self,
+        node: &Node,
+        style: ListStyle,
+        path: &mut Vec<usize>,
+    ) -> Result<(), SerializeError> {
+        for (i, item) in node.content.iter().enumerate() {
+            if i > 0 {
+                self.newline();
+            }
+            let marker = match style {
+                ListStyle::Bullet => "- ".to_string(),
+                ListStyle::Ordered(1) => "+ ".to_string(),
+                ListStyle::Ordered(start) => format!("{}. ", start + i as u64),
+                ListStyle::Task if item.bool_attr("checked") => "- [x] ".to_string(),
+                ListStyle::Task => "- [ ] ".to_string(),
+            };
+            let start = self.out.len();
+            self.raw(&marker);
+            path.push(i);
+            self.list_item(item, path)?;
+            self.spans.push(BlockSpan {
+                path: path.clone(),
+                id: item.str_attr("id").map(str::to_string),
+                start,
+                end: self.out.len(),
+            });
+            path.pop();
+        }
+        Ok(())
+    }
+
+    fn list_item(&mut self, item: &Node, path: &mut Vec<usize>) -> Result<(), SerializeError> {
+        self.indent += 2;
+        // Whether something has been written after the marker yet.
+        let mut wrote = false;
+        let mut previous: Option<&Node> = None;
+        for (i, child) in item.content.iter().enumerate() {
+            if i == 0 && child.kind == kind::PARAGRAPH {
+                // The first paragraph sits on the marker line.
+                self.line_start = true;
+                self.inline(&child.content);
+                wrote = !child.content.is_empty();
+                previous = Some(child);
+                continue;
+            }
+            if is_empty_paragraph(child) {
+                continue;
+            }
+            let tight = previous.is_some_and(|p| p.bool_attr("tight"));
+            if !wrote || is_list(child) || tight {
+                self.newline();
+            } else {
+                self.blank_line();
+            }
+            wrote = true;
+            previous = Some(child);
+            path.push(i);
+            self.block(child, path)?;
+            path.pop();
+        }
+        self.indent -= 2;
+        Ok(())
+    }
+
+    fn code_block(&mut self, node: &Node) {
+        let text: String = node.content.iter().filter_map(|n| n.text.as_deref()).collect();
+        let longest_run = text
+            .split(|c| c != '`')
+            .map(str::len)
+            .max()
+            .unwrap_or(0);
+        let fence = "`".repeat((longest_run + 1).max(3));
+        let lang = node.str_attr("language").unwrap_or_default();
+        self.raw(&format!("{fence}{lang}"));
+        self.newline();
+        self.lines(&text);
+        self.newline();
+        self.raw(&fence);
+    }
+
+    fn image(&mut self, node: &Node) {
+        let mut call = format!("#image({}", typst_str(node.str_attr("src").unwrap_or_default()));
+        if let Some(alt) = node.str_attr("alt").filter(|a| !a.is_empty()) {
+            call.push_str(", alt: ");
+            call.push_str(&typst_str(alt));
+        }
+        if let Some(width) = node.str_attr("width").filter(|w| !w.is_empty()) {
+            call.push_str(", width: ");
+            call.push_str(width);
+        }
+        call.push(')');
+        self.code(&call);
+    }
+
+    fn function(&mut self, node: &Node, path: &mut Vec<usize>) -> Result<(), SerializeError> {
+        let name = node.str_attr("name").unwrap_or("none");
+        let args: Vec<FnArg> = node
+            .attrs
+            .get("args")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let args = args.iter().map(format_arg).collect::<Vec<_>>().join(", ");
+        let has_body = node.bool_attr("hasBody");
+        let call = match (args.is_empty(), has_body) {
+            (true, true) => format!("#{name}["),
+            (_, true) => format!("#{name}({args})["),
+            (_, false) => format!("#{name}({args})"),
+        };
+        self.code(&call);
+        if has_body {
+            let paragraphs: Vec<&Node> =
+                node.content.iter().filter(|n| !is_empty_paragraph(n)).collect();
+            match paragraphs.as_slice() {
+                // A one-line body stays on one line: `#align(right)[text]`.
+                [] if node.bool_attr("inline") => {}
+                [only] if node.bool_attr("inline") && only.kind == kind::PARAGRAPH => {
+                    self.line_start = true;
+                    self.inline(&only.content);
+                }
+                _ => self.body(&node.content, path)?,
+            }
+            self.code("]");
+        }
+        Ok(())
+    }
+
+    // ---- inline content -------------------------------------------------
+
+    fn inline(&mut self, nodes: &[Node]) {
+        let tree = build_inline_tree(nodes);
+        self.inline_items(&tree, None);
+    }
+
+    fn inline_items(&mut self, items: &[Inline<'_>], next_outside: Option<char>) {
+        for (i, item) in items.iter().enumerate() {
+            let next = items.get(i + 1).and_then(Inline::first_char).or(next_outside);
+            self.inline_item(item, next);
+        }
+    }
+
+    fn inline_item(&mut self, item: &Inline<'_>, next: Option<char>) {
+        match item {
+            Inline::Text(text) => self.text(text, next),
+            // A line break ending the paragraph: the block separator supplies
+            // the newline.
+            Inline::Atom(node) if node.kind == kind::HARD_BREAK && next.is_none() => self.raw("\\"),
+            Inline::Atom(node) => self.atom(node),
+            Inline::Mark(mark, children) => self.mark(mark, children, next),
+        }
+    }
+
+    fn atom(&mut self, node: &Node) {
+        match node.kind.as_str() {
+            kind::HARD_BREAK => {
+                self.raw("\\");
+                self.newline();
+            }
+            kind::MATH_INLINE => {
+                let src = node.str_attr("src").unwrap_or_default().trim();
+                if !src.is_empty() {
+                    self.raw(&format!("${src}$"));
+                }
+            }
+            kind::RAW_INLINE => {
+                let src = node.str_attr("source").unwrap_or_default();
+                self.code(src);
+                // A line comment swallows the rest of the line, and statements
+                // (`#set`, `#let`, …) must end their line too.
+                if src.starts_with("//") || is_statement(src) {
+                    self.newline();
+                    self.line_start = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn mark(&mut self, mark: &Mark, children: &[Inline<'_>], next: Option<char>) {
+        match mark.kind.as_str() {
+            mark::BOLD | mark::ITALIC => {
+                let (delim, func) =
+                    if mark.kind == mark::BOLD { ("*", "strong") } else { ("_", "emph") };
+                if self.can_delimit(children, next) {
+                    self.raw(delim);
+                    self.inline_items(children, delim.chars().next());
+                    self.raw(delim);
+                } else {
+                    self.wrap(func, children);
+                }
+            }
+            mark::UNDERLINE => self.wrap("underline", children),
+            mark::STRIKE => self.wrap("strike", children),
+            mark::CODE => {
+                let text = plain_text(children);
+                if text.is_empty() || text.contains('`') {
+                    self.code(&format!("#raw({})", typst_str(&text)));
+                } else {
+                    self.raw(&format!("`{text}`"));
+                }
+            }
+            mark::LINK => {
+                let href = mark.href().unwrap_or_default();
+                let bare = plain_text(children) == href
+                    && (href.starts_with("http://") || href.starts_with("https://"))
+                    && next.is_none_or(char::is_whitespace)
+                    && children.iter().all(|c| matches!(c, Inline::Text(_)));
+                if bare {
+                    self.raw(href);
+                } else {
+                    self.code(&format!("#link({})[", typst_str(href)));
+                    self.line_start = true;
+                    self.inline_items(children, Some(']'));
+                    self.code("]");
+                }
+            }
+            // Unknown marks are dropped; their content is kept.
+            _ => self.inline_items(children, next),
+        }
+    }
+
+    /// `#func[children]`.
+    fn wrap(&mut self, func: &str, children: &[Inline<'_>]) {
+        self.code(&format!("#{func}["));
+        // The start of a content block parses like the start of a line.
+        self.line_start = true;
+        self.inline_items(children, Some(']'));
+        self.code("]");
+    }
+
+    /// Whether `*..*` / `_.._` work here: the delimiters must not sit inside a
+    /// word (see the Typst lexer's `in_word`) and the content must not start or
+    /// end with whitespace.
+    fn can_delimit(&self, children: &[Inline<'_>], next: Option<char>) -> bool {
+        let text = plain_text(children);
+        let (Some(first), Some(last)) = (text.chars().next(), text.chars().last()) else {
+            return false;
+        };
+        let prev = self.out.chars().last();
+        let opens_in_word = is_wordy(prev) && is_wordy(Some(first));
+        let closes_in_word = is_wordy(Some(last)) && is_wordy(next);
+        !first.is_whitespace() && !last.is_whitespace() && !opens_in_word && !closes_in_word
+    }
+
+    fn text(&mut self, text: &str, next: Option<char>) {
+        let chars: Vec<char> = text.chars().collect();
+        if chars.is_empty() {
+            return;
+        }
+        let escape_dot_at = self.line_start.then(|| numbered_marker_dot(&chars)).flatten();
+        let line_marker = self.line_start && is_line_marker(&chars, next);
+        for (i, &c) in chars.iter().enumerate() {
+            // Prefer Typst's readable shorthands for invisible characters.
+            match c {
+                '\u{a0}' => {
+                    self.out.push('~');
+                    continue;
+                }
+                '\u{ad}' => {
+                    self.out.push_str("-?");
+                    continue;
+                }
+                _ => {}
+            }
+            let c = if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c };
+            let after_next = chars.get(i + 1).copied().or(next);
+            let mut escape = match c {
+                '\\' | '#' | '[' | ']' | '$' | '`' | '*' | '_' | '~' | '<' | '@' => true,
+                // `//` and `/*` start comments; `*/` (after a strong
+                // delimiter) ends one.
+                '/' => matches!(after_next, Some('/' | '*')) || (i == 0 && self.out.ends_with('*')),
+                // `--`, `-?` and `-1` are shorthands; `...` is one too.
+                '-' => matches!(after_next, Some('-' | '?')) || after_next.is_some_and(|n| n.is_ascii_digit()),
+                '.' => chars.get(i + 1) == Some(&'.') && chars.get(i + 2) == Some(&'.'),
+                'h' => {
+                    let rest: String = chars[i + 1..].iter().take(7).collect();
+                    rest.starts_with("ttp://") || rest.starts_with("ttps://")
+                }
+                _ => false,
+            };
+            if i == 0 {
+                escape |= match self.after {
+                    After::Markup => false,
+                    After::Code => matches!(c, '(' | '[' | '.'),
+                    After::CodeIdent => matches!(c, '(' | '[' | '.') || is_ident_continue(c),
+                };
+                escape |= line_marker;
+            }
+            escape |= escape_dot_at == Some(i);
+            if escape {
+                self.out.push('\\');
+            }
+            self.out.push(c);
+        }
+        self.after = After::Markup;
+        self.line_start = false;
+    }
+}
+
+/// Inline content as a tree of mark spans.
+enum Inline<'a> {
+    Text(&'a str),
+    Atom(&'a Node),
+    Mark(&'a Mark, Vec<Inline<'a>>),
+}
+
+impl Inline<'_> {
+    /// The first character this item renders to, for word-boundary checks.
+    /// Only text can start with a word character; everything else starts with
+    /// a delimiter (`*`, `#`, `$`, `\`, …).
+    fn first_char(&self) -> Option<char> {
+        match self {
+            Inline::Text(t) => t.chars().next(),
+            Inline::Atom(_) => Some('#'),
+            Inline::Mark(..) => Some('*'),
+        }
+    }
+}
+
+/// Group consecutive inline nodes by their (sorted) marks into a tree.
+fn build_inline_tree(nodes: &[Node]) -> Vec<Inline<'_>> {
+    fn close<'a>(stack: &mut Vec<(&'a Mark, Vec<Inline<'a>>)>, root: &mut Vec<Inline<'a>>) {
+        if let Some((mark, children)) = stack.pop() {
+            let item = Inline::Mark(mark, children);
+            match stack.last_mut() {
+                Some((_, parent)) => parent.push(item),
+                None => root.push(item),
+            }
+        }
+    }
+
+    let mut root = Vec::new();
+    let mut stack: Vec<(&Mark, Vec<Inline<'_>>)> = Vec::new();
+    for node in nodes {
+        let mut marks: Vec<&Mark> = node.marks.iter().collect();
+        marks.sort_by_key(|m| m.rank());
+        let common = stack.iter().zip(&marks).take_while(|((open, _), m)| *open == **m).count();
+        while stack.len() > common {
+            close(&mut stack, &mut root);
+        }
+        for mark in &marks[common..] {
+            stack.push((mark, Vec::new()));
+        }
+        let leaf = match &node.text {
+            Some(text) if node.kind == kind::TEXT => Inline::Text(text),
+            _ => Inline::Atom(node),
+        };
+        match stack.last_mut() {
+            Some((_, children)) => children.push(leaf),
+            None => root.push(leaf),
+        }
+    }
+    while !stack.is_empty() {
+        close(&mut stack, &mut root);
+    }
+    root
+}
+
+/// The text content of inline items, with atoms approximated as `#`.
+fn plain_text(items: &[Inline<'_>]) -> String {
+    let mut out = String::new();
+    for item in items {
+        match item {
+            Inline::Text(t) => out.push_str(t),
+            Inline::Atom(_) => out.push('#'),
+            Inline::Mark(_, children) => out.push_str(&plain_text(children)),
+        }
+    }
+    out
+}
+
+/// Whether `chars` would start a heading, list, enum or term item at the
+/// start of a line (`= `, `- `, `+ `, `/ `).
+fn is_line_marker(chars: &[char], next: Option<char>) -> bool {
+    let at = |i: usize| chars.get(i).copied().or(if i == chars.len() { next } else { None });
+    let space_or_end = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    match chars.first() {
+        Some('=') => {
+            let run = chars.iter().take_while(|&&c| c == '=').count();
+            space_or_end(at(run))
+        }
+        Some('-' | '+' | '/') => space_or_end(at(1)),
+        _ => false,
+    }
+}
+
+/// For text like `12. foo` at a line start, the index of the `.` that would
+/// make it a numbered list marker.
+fn numbered_marker_dot(chars: &[char]) -> Option<usize> {
+    let digits = chars.iter().take_while(|c| c.is_ascii_digit()).count();
+    (digits > 0
+        && chars.get(digits) == Some(&'.')
+        && chars.get(digits + 1).is_none_or(|c| c.is_whitespace()))
+    .then_some(digits)
+}
+
+/// Whether raw inline code is a statement that must end its line.
+fn is_statement(src: &str) -> bool {
+    ["#set ", "#show", "#let ", "#import ", "#include "].iter().any(|p| src.starts_with(p))
+}
+
+fn is_wordy(c: Option<char>) -> bool {
+    c.is_some_and(char::is_alphanumeric)
+}
+
+fn is_ident_continue(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
+}
+
+fn is_empty_paragraph(node: &Node) -> bool {
+    node.kind == kind::PARAGRAPH && node.content.is_empty()
+}
+
+fn is_list(node: &Node) -> bool {
+    matches!(node.kind.as_str(), kind::BULLET_LIST | kind::ORDERED_LIST | kind::TASK_LIST)
+}
+
+fn format_arg(arg: &FnArg) -> String {
+    match &arg.name {
+        Some(name) => format!("{name}: {}", arg.value),
+        None => arg.value.clone(),
+    }
+}
+
+/// A Typst string literal.
+fn typst_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
