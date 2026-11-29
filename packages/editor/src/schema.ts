@@ -8,12 +8,15 @@
  */
 import {
   Extension,
+  InputRule,
   Node,
   markInputRule,
+  nodeInputRule,
   textblockTypeInputRule,
   wrappingInputRule,
   type AnyExtension,
 } from "@tiptap/core";
+import { openSelectedSource, sourceNodeView } from "./source-view";
 import Bold from "@tiptap/extension-bold";
 import Code from "@tiptap/extension-code";
 import Heading from "@tiptap/extension-heading";
@@ -84,7 +87,25 @@ export const MathBlock = Node.create({
   renderHTML({ node }) {
     return ["div", { "data-math-block": "" }, node.attrs.src];
   },
+  addNodeView() {
+    return sourceNodeView({ attr: "src", inline: false, label: "Display math", placeholder: "Empty math", display: (src) => `$ ${src} $` });
+  },
+  addKeyboardShortcuts() {
+    // Opens whichever source atom is selected (math or raw Typst, block or inline).
+    return { Enter: ({ editor }) => openSelectedSource(editor) };
+  },
+  addInputRules() {
+    // `$$ ` on an empty line starts a display-math block.
+    return [nodeInputRule({ find: /^\$\$\s$/, type: this.type })];
+  },
 });
+
+/**
+ * Typing the closing `$` of `$a^2$` turns it into inline math. Groups: the
+ * delimited text and the source. Not after `$` or `\\` (escaped), and not with
+ * inner padding (`$ x $` is display math in Typst).
+ */
+export const MATH_INLINE_INPUT = /(?:^|[^$\\])(\$([^$\s](?:[^$]*[^$\s])?)\$)$/;
 
 /** Inline math in Typst math syntax. */
 export const MathInline = Node.create({
@@ -100,6 +121,24 @@ export const MathInline = Node.create({
   },
   renderHTML({ node }) {
     return ["span", { "data-math-inline": "" }, node.attrs.src];
+  },
+  addNodeView() {
+    return sourceNodeView({ attr: "src", inline: true, label: "Inline math", placeholder: "math", display: (src) => `$${src}$` });
+  },
+  addInputRules() {
+    // `$a^2$` → inline math (Typst math syntax). `$$` and `$ x $` are left alone.
+    return [
+      new InputRule({
+        find: MATH_INLINE_INPUT,
+        handler: ({ state, range, match }) => {
+          const [whole, delimited, src] = match;
+          if (!whole || !delimited || !src) return null;
+          // The closing `$` is being typed and isn't in the document yet.
+          const from = range.from + whole.length - delimited.length;
+          state.tr.replaceWith(from, range.to, this.type.create({ src }));
+        },
+      }),
+    ];
   },
 });
 
@@ -117,6 +156,9 @@ export const RawTypst = Node.create({
   renderHTML({ node }) {
     return ["pre", { "data-raw-typst": "" }, node.attrs.source];
   },
+  addNodeView() {
+    return sourceNodeView({ attr: "source", inline: false, label: "Typst source", placeholder: "Empty Typst block" });
+  },
 });
 
 /** Verbatim Typst inside a paragraph, e.g. `#emoji.face` or `@ref`. */
@@ -133,6 +175,9 @@ export const RawInline = Node.create({
   },
   renderHTML({ node }) {
     return ["code", { "data-raw-inline": "" }, node.attrs.source];
+  },
+  addNodeView() {
+    return sourceNodeView({ attr: "source", inline: true, label: "Inline Typst", placeholder: "typst" });
   },
 });
 
