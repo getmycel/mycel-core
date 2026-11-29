@@ -1,0 +1,208 @@
+/**
+ * `@mycel/engine`: the Typst engine (Rust → WebAssembly) with a typed API and
+ * the host loop: compile → fetch what the document asked for (packages,
+ * `@mycel/sdk` resources) → resolve → recompile.
+ *
+ * Run it in a Web Worker in the browser: `compile()` is synchronous.
+ */
+import init, {
+  WasmEngine,
+  blocksToTypst as wasmBlocksToTypst,
+  typstToBlocks as wasmTypstToBlocks,
+} from "../pkg/mycel_engine_wasm.js";
+
+export type Severity = "error" | "warning";
+
+export interface Diagnostic {
+  severity: Severity;
+  message: string;
+  hints: string[];
+  /** e.g. `/main.typ` or `@preview/foo:0.1.0/lib.typ`. */
+  file: string | null;
+  /** Byte range `[start, end)` in `file`. */
+  range: [number, number] | null;
+}
+
+export type Request =
+  | { type: "package"; spec: string }
+  | { type: "resource"; kind: string; key: string; descriptor: Record<string, unknown> };
+
+export interface CompileOutput {
+  /** Whether a document was produced; if not, keep showing the previous one. */
+  ok: boolean;
+  /** One SVG string per page. */
+  pages: string[];
+  diagnostics: Diagnostic[];
+  requests: Request[];
+}
+
+export type ResourceResponse =
+  | { status: "ok"; code: number; contentType: string; body: Uint8Array }
+  | { status: "error"; message: string };
+
+/** Where a block ended up in the serialized Typst. */
+export interface BlockSpan {
+  path: number[];
+  id: string | null;
+  start: number;
+  end: number;
+}
+
+export interface Serialized {
+  source: string;
+  spans: BlockSpan[];
+}
+
+/** A block document in Tiptap JSON form. */
+export type BlockDoc = { type: "doc"; [key: string]: unknown };
+
+/** Fetches what compilation asks for. In the app this goes through the Mycel server. */
+export interface Fetcher {
+  /** A Typst package archive (`.tar.gz`) for a spec like `@preview/cetz:0.4.0`. */
+  package(spec: string): Promise<Uint8Array>;
+  /** An `@mycel/sdk` resource, e.g. kind `http` with `{ url, method, headers }`. */
+  resource(kind: string, descriptor: Record<string, unknown>): Promise<ResourceResponse>;
+}
+
+let ready: Promise<unknown> | undefined;
+
+/**
+ * Load the WebAssembly module once. Pass the `.wasm` bytes or URL; in a
+ * bundler the default URL next to the JS glue works.
+ */
+export function initEngine(wasm?: BufferSource | URL | string): Promise<unknown> {
+  ready ??= init(wasm === undefined ? undefined : { module_or_path: wasm });
+  return ready;
+}
+
+/** Serialize a block document to Typst (with block spans). */
+export function blocksToTypst(doc: BlockDoc): Serialized {
+  return JSON.parse(wasmBlocksToTypst(JSON.stringify(doc)));
+}
+
+/** Import Typst source as a block document. */
+export function typstToBlocks(source: string): BlockDoc {
+  return JSON.parse(wasmTypstToBlocks(source));
+}
+
+/** Package specs → URL on Typst Universe (the server will proxy this later). */
+export function universeUrl(spec: string): string {
+  const match = /^@([^/]+)\/([^:]+):(.+)$/.exec(spec);
+  if (!match) throw new Error(`invalid package spec: ${spec}`);
+  const [, namespace, name, version] = match;
+  return `https://packages.typst.org/${namespace}/${name}-${version}.tar.gz`;
+}
+
+/** The engine plus the request/resolve loop. */
+export class MycelEngine {
+  readonly inner = new WasmEngine();
+  /** Requests being fetched, so repeated compiles don't fetch twice. */
+  private inFlight = new Map<string, Promise<void>>();
+
+  constructor(private readonly fetcher: Fetcher) {
+    const now = new Date();
+    this.inner.setToday(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  }
+
+  setMain(source: string): void {
+    this.inner.setMain(source);
+  }
+
+  addFont(data: Uint8Array): number {
+    return this.inner.addFont(data);
+  }
+
+  setFile(path: string, data: Uint8Array): void {
+    this.inner.setFile(path, data);
+  }
+
+  setContext(name: string, value: unknown): void {
+    this.inner.setContext(name, new TextEncoder().encode(JSON.stringify(value)));
+  }
+
+  /** One synchronous compile. */
+  compile(): CompileOutput {
+    return JSON.parse(this.inner.compile());
+  }
+
+  pdf(): Uint8Array {
+    return this.inner.pdf();
+  }
+
+  /**
+   * Compile, fetch everything requested, and recompile until nothing is
+   * pending. `onPass` receives every intermediate result, so a preview can
+   * show "loading" placeholders immediately and fill in as data arrives.
+   */
+  async compileSettled(
+    onPass?: (output: CompileOutput) => void,
+    maxPasses = 10,
+  ): Promise<CompileOutput> {
+    let output = this.compile();
+    onPass?.(output);
+    for (let pass = 1; pass < maxPasses && output.requests.length > 0; pass++) {
+      await Promise.all(output.requests.map((request) => this.fetch(request)));
+      output = this.compile();
+      onPass?.(output);
+    }
+    return output;
+  }
+
+  private fetch(request: Request): Promise<void> {
+    const id = request.type === "package" ? `p:${request.spec}` : `r:${request.kind}:${request.key}`;
+    let pending = this.inFlight.get(id);
+    if (!pending) {
+      pending = this.resolve(request).finally(() => this.inFlight.delete(id));
+      this.inFlight.set(id, pending);
+    }
+    return pending;
+  }
+
+  private async resolve(request: Request): Promise<void> {
+    if (request.type === "package") {
+      const archive = await this.fetcher.package(request.spec);
+      this.inner.addPackageArchive(request.spec, archive);
+      return;
+    }
+    let response: ResourceResponse;
+    try {
+      response = await this.fetcher.resource(request.kind, request.descriptor);
+    } catch (error) {
+      response = { status: "error", message: String(error) };
+    }
+    if (response.status === "ok") {
+      this.inner.resolveResourceBytes(
+        request.kind,
+        request.key,
+        response.code,
+        response.contentType,
+        response.body,
+      );
+    } else {
+      this.inner.resolveResource(request.kind, request.key, JSON.stringify(response));
+    }
+  }
+}
+
+/** A fetcher that talks to Typst Universe and the network directly (dev/demo only). */
+export const directFetcher: Fetcher = {
+  async package(spec) {
+    const response = await fetch(universeUrl(spec));
+    if (!response.ok) throw new Error(`package ${spec}: HTTP ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+  },
+  async resource(kind, descriptor) {
+    if (kind !== "http") return { status: "error", message: `unsupported resource kind: ${kind}` };
+    const url = String(descriptor.url);
+    const response = await fetch(url, {
+      method: String(descriptor.method ?? "GET"),
+      headers: (descriptor.headers ?? {}) as Record<string, string>,
+    });
+    return {
+      status: "ok",
+      code: response.status,
+      contentType: response.headers.get("content-type") ?? "",
+      body: new Uint8Array(await response.arrayBuffer()),
+    };
+  },
+};

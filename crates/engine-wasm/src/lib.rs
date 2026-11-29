@@ -1,0 +1,146 @@
+//! WebAssembly bindings for the Mycel engine.
+//!
+//! Exposes the Typst compiler with the Mycel world ([`WasmEngine`]) and the
+//! block ↔ Typst conversion ([`blocks_to_typst`], [`typst_to_blocks`]) to
+//! JavaScript. Structured values cross the boundary as JSON strings, which
+//! keeps the bindings small and the TypeScript side typed by hand
+//! (`packages/engine/src/index.ts`).
+//!
+//! The engine is meant to live in a Web Worker: compilation is synchronous
+//! and can take tens of milliseconds for large documents.
+
+use mycel_world::{Engine, ResourceResponse};
+use wasm_bindgen::prelude::*;
+
+/// A Typst engine with an in-memory project, packages and resources.
+#[wasm_bindgen]
+pub struct WasmEngine {
+    engine: Engine,
+}
+
+#[wasm_bindgen]
+impl WasmEngine {
+    /// A new engine with the embedded default fonts.
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self { engine: Engine::new() }
+    }
+
+    /// Replace the source of `/main.typ`.
+    #[wasm_bindgen(js_name = setMain)]
+    pub fn set_main(&mut self, text: &str) {
+        self.engine.world.set_main(text);
+    }
+
+    /// Add or replace a project file (image, data, other `.typ` files).
+    ///
+    /// # Errors
+    /// Fails on an invalid path or a `.typ` file that is not UTF-8.
+    #[wasm_bindgen(js_name = setFile)]
+    pub fn set_file(&mut self, path: &str, data: Vec<u8>) -> Result<(), JsError> {
+        self.engine.world.set_file(path, data).map_err(js_error)
+    }
+
+    /// Register a font file.
+    #[wasm_bindgen(js_name = addFont)]
+    pub fn add_font(&mut self, data: Vec<u8>) -> usize {
+        self.engine.world.add_font(data)
+    }
+
+    /// Add a package from a Typst Universe `.tar.gz` archive.
+    ///
+    /// # Errors
+    /// Fails on an invalid spec or a corrupt archive.
+    #[wasm_bindgen(js_name = addPackageArchive)]
+    pub fn add_package_archive(&mut self, spec: &str, archive: &[u8]) -> Result<usize, JsError> {
+        self.engine.world.add_package_archive(spec, archive).map_err(js_error)
+    }
+
+    /// Resolve a resource request. `response` is the JSON form of
+    /// `ResourceResponse`: `{"status":"ok","code":200,"contentType":"..","body":[..]}`
+    /// or `{"status":"error","message":".."}`.
+    ///
+    /// # Errors
+    /// Fails if `response` is not valid JSON of that shape.
+    #[wasm_bindgen(js_name = resolveResource)]
+    pub fn resolve_resource(&mut self, kind: &str, key: &str, response: &str) -> Result<(), JsError> {
+        let response: ResourceResponse = serde_json::from_str(response).map_err(js_error)?;
+        self.engine.world.resolve_resource(kind, key, response);
+        Ok(())
+    }
+
+    /// Resolve a successful resource with raw bytes (avoids JSON-encoding
+    /// large bodies).
+    #[wasm_bindgen(js_name = resolveResourceBytes)]
+    pub fn resolve_resource_bytes(
+        &mut self,
+        kind: &str,
+        key: &str,
+        code: u16,
+        content_type: String,
+        body: Vec<u8>,
+    ) {
+        self.engine
+            .world
+            .resolve_resource(kind, key, ResourceResponse::Ok { code, content_type, body });
+    }
+
+    /// Set a context file served at `@mycel/sdk` `/ctx/<name>`.
+    #[wasm_bindgen(js_name = setContext)]
+    pub fn set_context(&mut self, name: &str, data: Vec<u8>) {
+        self.engine.world.set_context(name, data);
+    }
+
+    /// Set the date returned by `datetime.today()`.
+    #[wasm_bindgen(js_name = setToday)]
+    pub fn set_today(&mut self, year: i32, month: u8, day: u8) {
+        self.engine.world.set_today(year, month, day);
+    }
+
+    /// Compile and return the JSON form of `CompileOutput`
+    /// (`{ ok, pages: [svg], diagnostics, requests }`).
+    pub fn compile(&mut self) -> String {
+        serde_json::to_string(&self.engine.compile()).unwrap_or_else(|e| {
+            format!(r#"{{"ok":false,"pages":[],"diagnostics":[{{"severity":"error","message":{:?},"hints":[],"file":null,"range":null}}],"requests":[]}}"#, e.to_string())
+        })
+    }
+
+    /// Export the last successful compilation as PDF.
+    ///
+    /// # Errors
+    /// Fails if nothing compiled yet or the export fails.
+    pub fn pdf(&self) -> Result<Vec<u8>, JsError> {
+        self.engine.pdf().map_err(js_error)
+    }
+}
+
+impl Default for WasmEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Serialize a block document (Tiptap JSON) to Typst. Returns the JSON form
+/// of `Serialized` (`{ source, spans }`).
+///
+/// # Errors
+/// Fails on invalid JSON or a document the serializer rejects.
+#[wasm_bindgen(js_name = blocksToTypst)]
+pub fn blocks_to_typst(doc_json: &str) -> Result<String, JsError> {
+    let doc: mycel_doc_model::Node = serde_json::from_str(doc_json).map_err(js_error)?;
+    let serialized = mycel_doc_model::to_typst(&doc).map_err(js_error)?;
+    serde_json::to_string(&serialized).map_err(js_error)
+}
+
+/// Import Typst source into a block document (Tiptap JSON).
+///
+/// # Errors
+/// Fails only if the result cannot be encoded as JSON.
+#[wasm_bindgen(js_name = typstToBlocks)]
+pub fn typst_to_blocks(source: &str) -> Result<String, JsError> {
+    serde_json::to_string(&mycel_doc_model::from_typst(source)).map_err(js_error)
+}
+
+fn js_error(error: impl std::fmt::Display) -> JsError {
+    JsError::new(&error.to_string())
+}

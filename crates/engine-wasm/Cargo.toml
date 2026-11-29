@@ -1,0 +1,19 @@
+[package]
+name = "mycel-engine-wasm"
+description = "WebAssembly bindings: Typst compile (mycel-world) and block conversion (mycel-doc-model)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mycel-world = { workspace = true, default-features = false }
+mycel-doc-model.workspace = true
+serde_json.workspace = true
+# Must match the installed `wasm-bindgen` CLI exactly.
+wasm-bindgen = "=0.2.130"
+
+[lints]
+workspace = true
