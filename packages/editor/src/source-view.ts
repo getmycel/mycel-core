@@ -129,11 +129,19 @@ class SourceView {
       if (commit && value !== this.source) {
         tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, [this.options.attr]: value });
       }
-      // Caret right after the node, so typing continues naturally.
+      // Caret right after the node, so typing continues naturally. For a block,
+      // that's an empty paragraph below it (reused if one is already there).
       const after = pos + this.node.nodeSize;
-      tr.setSelection(
-        this.options.inline ? TextSelection.create(tr.doc, after) : NodeSelection.create(tr.doc, pos),
-      );
+      if (this.options.inline) {
+        tr.setSelection(TextSelection.create(tr.doc, after));
+      } else {
+        const next = tr.doc.resolve(after).nodeAfter;
+        if (!next?.isTextblock || next.content.size > 0) {
+          const paragraph = editor.schema.nodes.paragraph?.create();
+          if (paragraph) tr.insert(after, paragraph);
+        }
+        tr.setSelection(TextSelection.near(tr.doc.resolve(after + 1)));
+      }
     }
     editor.view.dispatch(tr);
     editor.view.focus();
