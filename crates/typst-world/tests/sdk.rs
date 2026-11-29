@@ -1,0 +1,173 @@
+//! End-to-end tests of the compile → request → resolve → recompile loop.
+#![expect(clippy::expect_used, reason = "test helpers fail loudly by design")]
+
+use std::fmt::Write;
+
+use mycel_world::{Engine, Request, ResourceResponse, Severity};
+
+const REPO_DOC: &str = r#"
+#import "@mycel/sdk:0.1.0": request, when-ready
+#let r = request("https://api.example.com/repo")
+#if r.status != "loading" {
+  assert.eq(r.status, "ok")
+  assert.eq(r.json.stars, 42)
+}
+#when-ready(r, res => [Stars: #res.json.stars])
+"#;
+
+fn resource_request(requests: &[Request]) -> (String, String, serde_json::Value) {
+    requests
+        .iter()
+        .find_map(|r| match r {
+            Request::Resource { kind, key, descriptor } => {
+                Some((kind.clone(), key.clone(), descriptor.clone()))
+            }
+            Request::Package { .. } => None,
+        })
+        .expect("a resource request")
+}
+
+fn ok_json(body: &str) -> ResourceResponse {
+    ResourceResponse::Ok {
+        code: 200,
+        content_type: "application/json".into(),
+        body: body.as_bytes().to_vec(),
+    }
+}
+
+#[test]
+fn plain_document_compiles() {
+    let mut engine = Engine::new();
+    engine.world.set_main("= Hello\nThis is *Mycel*.");
+    let out = engine.compile();
+    assert!(out.ok, "{:?}", out.diagnostics);
+    assert_eq!(out.pages.len(), 1);
+    assert!(out.pages[0].starts_with("<svg"));
+    assert_eq!(out.requests, []);
+    assert!(engine.pdf().unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn request_loads_then_resolves() {
+    let mut engine = Engine::new();
+    engine.world.set_main(REPO_DOC);
+
+    // First pass: the resource is unknown, so the SDK reports "loading" and
+    // the world records what to fetch.
+    let first = engine.compile();
+    assert!(first.ok, "{:?}", first.diagnostics);
+    let (kind, key, descriptor) = resource_request(&first.requests);
+    assert_eq!(kind, "http");
+    assert_eq!(descriptor["url"], "https://api.example.com/repo");
+    assert_eq!(descriptor["method"], "GET");
+
+    // The host fetches and resolves; the second pass sees the data (the
+    // asserts in the document would fail otherwise).
+    engine.world.resolve_resource(&kind, &key, ok_json(r#"{"stars": 42}"#));
+    let second = engine.compile();
+    assert!(second.ok, "{:?}", second.diagnostics);
+    assert_eq!(second.requests, []);
+}
+
+#[test]
+fn resolved_data_reaches_the_document() {
+    let mut engine = Engine::new();
+    engine.world.set_main(REPO_DOC);
+    let (kind, key, _) = resource_request(&engine.compile().requests);
+
+    // Wrong data must make the document's assertion fail.
+    engine.world.resolve_resource(&kind, &key, ok_json(r#"{"stars": 41}"#));
+    let out = engine.compile();
+    assert!(!out.ok);
+    let err = out.diagnostics.iter().find(|d| d.severity == Severity::Error).unwrap();
+    assert!(err.message.contains("equality assertion failed"), "{}", err.message);
+    assert_eq!(err.file.as_deref(), Some("/main.typ"));
+    assert!(err.range.is_some());
+}
+
+#[test]
+fn errors_are_visible_to_the_document() {
+    let mut engine = Engine::new();
+    engine.world.set_main(
+        r#"#import "@mycel/sdk:0.1.0": request
+#let r = request("https://down.example.com")
+#if r.status != "loading" { assert.eq(r.error, "boom") }"#,
+    );
+    let (kind, key, _) = resource_request(&engine.compile().requests);
+    engine.world.resolve_resource(&kind, &key, ResourceResponse::Error { message: "boom".into() });
+    let out = engine.compile();
+    assert!(out.ok, "{:?}", out.diagnostics);
+}
+
+#[test]
+fn request_bytes_feeds_images() {
+    let mut engine = Engine::new();
+    engine.world.set_main(
+        r#"#import "@mycel/sdk:0.1.0": request-bytes
+#let b = request-bytes("https://img.example.com/logo.svg")
+#if b != none { image(b, format: "svg", width: 2cm) } else [loading]"#,
+    );
+    let (kind, key, _) = resource_request(&engine.compile().requests);
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#;
+    engine.world.resolve_resource(
+        &kind,
+        &key,
+        ResourceResponse::Ok { code: 200, content_type: "image/svg+xml".into(), body: svg.into() },
+    );
+    let out = engine.compile();
+    assert!(out.ok, "{:?}", out.diagnostics);
+    assert!(out.pages[0].contains("<image") || out.pages[0].contains("<rect") || out.pages[0].contains("<g"));
+}
+
+#[test]
+fn context_is_served() {
+    let mut engine = Engine::new();
+    engine.world.set_context("page.json", br#"{"title": "Roadmap"}"#.to_vec());
+    engine.world.set_main(
+        r#"#import "@mycel/sdk:0.1.0": current-page
+#assert.eq(current-page().title, "Roadmap")"#,
+    );
+    let out = engine.compile();
+    assert!(out.ok, "{:?}", out.diagnostics);
+}
+
+#[test]
+fn missing_package_is_requested_then_loaded() {
+    let mut engine = Engine::new();
+    engine.world.set_main(
+        r#"#import "@preview/greeter:0.1.0": greet
+#greet("Mycel")"#,
+    );
+    let first = engine.compile();
+    assert!(!first.ok);
+    assert_eq!(first.requests, vec![Request::Package { spec: "@preview/greeter:0.1.0".into() }]);
+    assert!(first.diagnostics.is_empty(), "download errors are hidden: {:?}", first.diagnostics);
+
+    let spec = "@preview/greeter:0.1.0";
+    engine.world.add_package_file(spec, "typst.toml",
+        b"[package]\nname = \"greeter\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n".to_vec()).unwrap();
+    engine.world.add_package_file(spec, "lib.typ", b"#let greet(name) = [Hello, #name!]".to_vec()).unwrap();
+    let second = engine.compile();
+    assert!(second.ok, "{:?}", second.diagnostics);
+    assert_eq!(second.requests, []);
+}
+
+#[test]
+fn recompile_is_incremental() {
+    let mut engine = Engine::new();
+    let body = (0..200).fold(String::new(), |mut body, i| {
+        let _ = write!(body, "== Section {i}\n#lorem(80)\n\n");
+        body
+    });
+    engine.world.set_main(&body);
+    let t = std::time::Instant::now();
+    assert!(engine.compile().ok);
+    let cold = t.elapsed();
+
+    engine.world.set_main(&body.replacen("Section 100", "Section one hundred", 1));
+    let t = std::time::Instant::now();
+    assert!(engine.compile().ok);
+    let warm = t.elapsed();
+    eprintln!("cold compile: {cold:?}, warm recompile after small edit: {warm:?}");
+    assert!(warm < cold, "warm {warm:?} should beat cold {cold:?}");
+}

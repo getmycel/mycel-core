@@ -1,0 +1,30 @@
+[package]
+name = "mycel-world"
+description = "Mycel Typst World: packages, fonts, virtual @mycel/sdk and resource cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["embed-fonts"]
+# Embed Typst's default fonts (Libertinus, New Computer Modern, DejaVu Sans Mono).
+embed-fonts = ["dep:typst-assets"]
+
+[dependencies]
+typst.workspace = true
+typst-layout = "0.15.1"
+typst-svg.workspace = true
+typst-pdf.workspace = true
+typst-assets = { version = "0.15.1", features = ["fonts"], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+ureq = "3"
+anyhow = "1"
+
+[lints]
+workspace = true

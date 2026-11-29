@@ -1,0 +1,376 @@
+//! The Mycel Typst `World`.
+//!
+//! Typst compilation is pure and synchronous, so this world never performs I/O
+//! itself. Everything it can serve lives in memory:
+//!
+//! - **project files**: the document being edited (`/main.typ`) and its assets
+//! - **packages**: Typst Universe or private packages, added as `.tar.gz`
+//!   archives or individual files by the host
+//! - **the virtual `@mycel/sdk` package**: its source is embedded, and the
+//!   data it reads (`/r/...`, `/ctx/...`) comes from the resource cache
+//!
+//! When compilation touches something that is not available yet (a resource
+//! or a package), the world returns a placeholder or an error and records a
+//! [`Request`]. The host fetches it (asynchronously, through the Mycel
+//! server), calls [`MycelWorld::resolve_resource`] or
+//! [`MycelWorld::add_package_archive`] and compiles again. Typst's incremental
+//! compilation makes that recompile cheap.
+
+mod engine;
+mod sdk;
+
+/// Errors returned by [`MycelWorld`] when the host feeds it files or packages.
+#[derive(Debug, thiserror::Error)]
+pub enum WorldError {
+    /// A path could not be turned into a Typst virtual path.
+    #[error("invalid path `{path}`: {reason}")]
+    InvalidPath {
+        /// The offending path.
+        path: String,
+        /// Why it is invalid.
+        reason: String,
+    },
+    /// A `.typ` file was not valid UTF-8.
+    #[error("`{0}` is not valid UTF-8")]
+    InvalidUtf8(String),
+    /// A package specification like `@preview/name:1.0.0` could not be parsed.
+    #[error("invalid package spec `{spec}`: {reason}")]
+    InvalidPackageSpec {
+        /// The offending spec.
+        spec: String,
+        /// Why it is invalid.
+        reason: String,
+    },
+    /// A package archive could not be read.
+    #[error("malformed package archive: {0}")]
+    MalformedArchive(#[from] std::io::Error),
+}
+
+pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Severity};
+pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::str::FromStr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use typst::diag::{FileError, FileResult, PackageError};
+use typst::foundations::{Bytes, Datetime, Duration};
+use typst::syntax::package::PackageSpec;
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::{Library, LibraryExt, World};
+
+/// Path of the main document inside the project.
+pub const MAIN_PATH: &str = "/main.typ";
+
+/// Lock a mutex, recovering the data if another thread panicked while holding
+/// it. The guarded data are caches and request lists, which stay consistent.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A file inside the in-memory project.
+enum ProjectFile {
+    Source(Source),
+    Binary(Bytes),
+}
+
+/// Contents of one package: virtual path (with leading slash) → bytes.
+type PackageFiles = HashMap<String, Bytes>;
+
+/// An in-memory Typst [`World`] for Mycel documents. See the crate docs.
+pub struct MycelWorld {
+    library: LazyHash<Library>,
+    book: LazyHash<FontBook>,
+    fonts: Vec<Font>,
+    main: FileId,
+    project: HashMap<FileId, ProjectFile>,
+    packages: HashMap<PackageSpec, PackageFiles>,
+    /// Parsed sources of package files, so repeated `source()` calls are cheap.
+    package_sources: Mutex<HashMap<FileId, Source>>,
+    /// Resolved resources, keyed by `(kind, hex key)`.
+    resources: HashMap<(String, String), ResourceResponse>,
+    /// Host-provided context files served under `/ctx/` (e.g. `page.json`).
+    context: HashMap<String, Bytes>,
+    today: Option<Datetime>,
+    /// Requests recorded during the current compilation.
+    requests: Mutex<Vec<Request>>,
+}
+
+impl Default for MycelWorld {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MycelWorld {
+    /// A world with the default library, the embedded fonts (if enabled) and an
+    /// empty `/main.typ`.
+    ///
+    /// # Panics
+    /// Never in practice: the only fallible step parses the constant
+    /// [`MAIN_PATH`].
+    pub fn new() -> Self {
+        #[expect(clippy::expect_used, reason = "MAIN_PATH is a valid constant path")]
+        let main = project_id(MAIN_PATH).expect("valid main path");
+        let mut project = HashMap::new();
+        project.insert(main, ProjectFile::Source(Source::new(main, String::new())));
+
+        let mut world = Self {
+            library: LazyHash::new(Library::default()),
+            book: LazyHash::new(FontBook::new()),
+            fonts: Vec::new(),
+            main,
+            project,
+            packages: HashMap::new(),
+            package_sources: Mutex::new(HashMap::new()),
+            resources: HashMap::new(),
+            context: HashMap::new(),
+            today: None,
+            requests: Mutex::new(Vec::new()),
+        };
+
+        #[cfg(feature = "embed-fonts")]
+        for data in typst_assets::fonts() {
+            world.add_font(data.to_vec());
+        }
+
+        world.set_context("page.json", b"{}".to_vec());
+        world.set_context("user.json", b"{}".to_vec());
+        world
+    }
+
+    /// Replace the text of `/main.typ`.
+    pub fn set_main(&mut self, text: &str) {
+        let id = self.main;
+        self.set_source_at(id, text);
+    }
+
+    /// Add or replace a project file. `.typ` files are stored as sources.
+    ///
+    /// # Errors
+    /// Fails if `path` is not a valid virtual path or a `.typ` file is not UTF-8.
+    pub fn set_file(&mut self, path: &str, data: Vec<u8>) -> Result<(), WorldError> {
+        let id = project_id(path)?;
+        let is_typst = std::path::Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"));
+        if is_typst {
+            let text =
+                String::from_utf8(data).map_err(|_| WorldError::InvalidUtf8(path.to_string()))?;
+            self.set_source_at(id, &text);
+        } else {
+            self.project.insert(id, ProjectFile::Binary(Bytes::new(data)));
+        }
+        Ok(())
+    }
+
+    fn set_source_at(&mut self, id: FileId, text: &str) {
+        match self.project.get_mut(&id) {
+            // Replacing in place keeps span numbering stable where possible,
+            // which is what makes incremental compilation effective.
+            Some(ProjectFile::Source(source)) => {
+                source.replace(text);
+            }
+            _ => {
+                self.project.insert(id, ProjectFile::Source(Source::new(id, text.into())));
+            }
+        }
+    }
+
+    /// Text of `/main.typ`.
+    pub fn main_text(&self) -> &str {
+        match self.project.get(&self.main) {
+            Some(ProjectFile::Source(source)) => source.text(),
+            _ => "",
+        }
+    }
+
+    /// Register a font file (TTF/OTF/TTC). Returns how many faces were added.
+    pub fn add_font(&mut self, data: Vec<u8>) -> usize {
+        let mut added = 0;
+        for font in Font::iter(Bytes::new(data)) {
+            self.book.push(font.info().clone());
+            self.fonts.push(font);
+            added += 1;
+        }
+        added
+    }
+
+    /// Add a package from a `.tar.gz` archive, as served by Typst Universe.
+    /// Returns the number of files in the package.
+    ///
+    /// # Errors
+    /// Fails on an invalid spec, a corrupt archive or invalid paths inside it.
+    pub fn add_package_archive(&mut self, spec: &str, archive: &[u8]) -> Result<usize, WorldError> {
+        let spec = parse_spec(spec)?;
+        let mut files = PackageFiles::new();
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+        for entry in tar.entries()? {
+            let mut entry = entry?;
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
+            let path = entry.path()?.to_string_lossy().into_owned();
+            let vpath = virtual_path(&path)?;
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data)?;
+            files.insert(vpath.get_with_slash().to_string(), Bytes::new(data));
+        }
+        let count = files.len();
+        self.packages.insert(spec, files);
+        lock(&self.package_sources).clear();
+        Ok(count)
+    }
+
+    /// Add a single file to a package (useful for local/private packages).
+    ///
+    /// # Errors
+    /// Fails on an invalid spec or path.
+    pub fn add_package_file(
+        &mut self,
+        spec: &str,
+        path: &str,
+        data: Vec<u8>,
+    ) -> Result<(), WorldError> {
+        let spec = parse_spec(spec)?;
+        let vpath = virtual_path(path)?;
+        self.packages
+            .entry(spec)
+            .or_default()
+            .insert(vpath.get_with_slash().to_string(), Bytes::new(data));
+        lock(&self.package_sources).clear();
+        Ok(())
+    }
+
+    /// Whether a package is available.
+    pub fn has_package(&self, spec: &str) -> bool {
+        PackageSpec::from_str(spec).is_ok_and(|s| self.packages.contains_key(&s))
+    }
+
+    /// Store the response for a resource requested through `@mycel/sdk`.
+    pub fn resolve_resource(&mut self, kind: &str, key: &str, response: ResourceResponse) {
+        self.resources.insert((kind.into(), key.into()), response);
+    }
+
+    /// Forget all cached resources (e.g. the user pressed "refresh").
+    pub fn clear_resources(&mut self) {
+        self.resources.clear();
+    }
+
+    /// Set a context file served at `@mycel/sdk` `/ctx/<name>`.
+    pub fn set_context(&mut self, name: &str, data: Vec<u8>) {
+        self.context.insert(name.into(), Bytes::new(data));
+    }
+
+    /// Set the date returned by `datetime.today()`.
+    pub fn set_today(&mut self, year: i32, month: u8, day: u8) {
+        self.today = Datetime::from_ymd(year, month, day);
+    }
+
+    /// Requests recorded since the last call; clears the list.
+    pub fn take_requests(&self) -> Vec<Request> {
+        std::mem::take(&mut *lock(&self.requests))
+    }
+
+    pub(crate) fn request(&self, request: Request) {
+        let mut requests = lock(&self.requests);
+        if !requests.contains(&request) {
+            requests.push(request);
+        }
+    }
+
+    /// Bytes of a package file, recording a request if the package is missing.
+    fn package_file(&self, spec: &PackageSpec, vpath: &VirtualPath) -> FileResult<Bytes> {
+        if spec == &*SDK_SPEC {
+            return sdk::file(self, vpath);
+        }
+        let Some(files) = self.packages.get(spec) else {
+            self.request(Request::Package { spec: spec.to_string() });
+            return Err(FileError::Package(PackageError::Other(Some(
+                "package is being downloaded".into(),
+            ))));
+        };
+        files
+            .get(vpath.get_with_slash())
+            .cloned()
+            .ok_or_else(|| FileError::NotFound(vpath.get_without_slash().into()))
+    }
+}
+
+fn virtual_path(path: &str) -> Result<VirtualPath, WorldError> {
+    VirtualPath::new(path)
+        .map_err(|e| WorldError::InvalidPath { path: path.to_string(), reason: e.to_string() })
+}
+
+fn parse_spec(spec: &str) -> Result<PackageSpec, WorldError> {
+    PackageSpec::from_str(spec).map_err(|e| WorldError::InvalidPackageSpec {
+        spec: spec.to_string(),
+        reason: e.to_string(),
+    })
+}
+
+fn project_id(path: &str) -> Result<FileId, WorldError> {
+    Ok(FileId::new(RootedPath::new(VirtualRoot::Project, virtual_path(path)?)))
+}
+
+impl World for MycelWorld {
+    fn library(&self) -> &LazyHash<Library> {
+        &self.library
+    }
+
+    fn book(&self) -> &LazyHash<FontBook> {
+        &self.book
+    }
+
+    fn main(&self) -> FileId {
+        self.main
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        match id.root() {
+            VirtualRoot::Project => match self.project.get(&id) {
+                Some(ProjectFile::Source(source)) => Ok(source.clone()),
+                Some(ProjectFile::Binary(_)) => Err(FileError::NotSource),
+                None => Err(FileError::NotFound(id.vpath().get_without_slash().into())),
+            },
+            VirtualRoot::Package(spec) => {
+                if let Some(source) = lock(&self.package_sources).get(&id) {
+                    return Ok(source.clone());
+                }
+                let bytes = self.package_file(spec, id.vpath())?;
+                let text = std::str::from_utf8(&bytes).map_err(|_| FileError::InvalidUtf8)?;
+                let source = Source::new(id, text.into());
+                // Virtual SDK data files change between compiles; only cache
+                // real package sources.
+                if spec != &*SDK_SPEC {
+                    lock(&self.package_sources).insert(id, source.clone());
+                }
+                Ok(source)
+            }
+        }
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        match id.root() {
+            VirtualRoot::Project => match self.project.get(&id) {
+                Some(ProjectFile::Binary(bytes)) => Ok(bytes.clone()),
+                Some(ProjectFile::Source(source)) => {
+                    Ok(Bytes::from_string(source.text().to_string()))
+                }
+                None => Err(FileError::NotFound(id.vpath().get_without_slash().into())),
+            },
+            VirtualRoot::Package(spec) => self.package_file(spec, id.vpath()),
+        }
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.fonts.get(index).cloned()
+    }
+
+    fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
+        self.today
+    }
+}

@@ -1,0 +1,7 @@
+[package]
+name = "sdk"
+version = "0.1.0"
+entrypoint = "lib.typ"
+authors = ["Mycel contributors"]
+license = "MIT"
+description = "Mycel host SDK: fetch data, query the workspace and read page context from Typst."
