@@ -57,9 +57,10 @@ const BlockAttributes = Extension.create({
       {
         types: [...BLOCK_TYPES],
         attributes: {
-          id: { default: null },
+          // Unique per block: Enter must not copy them onto the new block.
+          id: { default: null, keepOnSplit: false },
           tight: { default: null },
-          label: { default: null },
+          label: { default: null, keepOnSplit: false },
         },
       },
     ];
