@@ -59,9 +59,18 @@ export function memoryStorage(): DocStorage & { names(): string[] } {
   };
 }
 
-/** A page in the workspace index. */
+/** A page (a document) or a folder (a container without content). */
+export type NodeKind = "page" | "folder";
+
+/** A page or folder in the workspace index; both can hold children. */
 export interface PageMeta {
   id: string;
+  kind: NodeKind;
+  /** The containing page or folder; `null` at the top level. */
+  parentId: string | null;
+  /** Position among its siblings (ascending; fractional so moves touch one item). */
+  order: number;
+  starred: boolean;
   title: string;
   /** `manual` once the user renamed the page; `auto` titles follow the document. */
   titleSource: "auto" | "manual";
@@ -83,6 +92,21 @@ export interface OpenPage {
 }
 
 const INDEX = "mycel-index";
+
+/** Index entries written before folders existed lack the tree fields. */
+function normalize(meta: Partial<PageMeta> & { id: string }): PageMeta {
+  return {
+    kind: "page",
+    parentId: null,
+    order: meta.createdAt ?? 0,
+    starred: false,
+    title: "Untitled",
+    titleSource: "auto",
+    createdAt: 0,
+    updatedAt: 0,
+    ...meta,
+  };
+}
 const pageName = (id: string) => `mycel-page-${id}`;
 
 /** The local workspace: the page index plus access to each page's document. */
@@ -102,13 +126,57 @@ export class Workspace {
     return new Workspace(storage, index, index.getMap<PageMeta>("pages"), close, now);
   }
 
-  /** The pages, most recently updated first. */
+  /** Every page and folder, most recently updated first. */
   list(): PageMeta[] {
-    return [...this.pages.values()].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    return [...this.pages.values()]
+      .map(normalize)
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
   }
 
   get(id: string): PageMeta | undefined {
-    return this.pages.get(id);
+    const meta = this.pages.get(id);
+    return meta && normalize(meta);
+  }
+
+  /** The children of `parentId` (`null`: the top level), in order. */
+  children(parentId: string | null): PageMeta[] {
+    return this.list()
+      .filter((p) => p.parentId === parentId)
+      .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+  }
+
+  /** The pages (not folders) edited most recently. */
+  recent(limit = 5): PageMeta[] {
+    return this.list()
+      .filter((p) => p.kind === "page")
+      .slice(0, limit);
+  }
+
+  /** Starred pages and folders, in tree order of their titles. */
+  starred(): PageMeta[] {
+    return this.list()
+      .filter((p) => p.starred)
+      .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  /** The containers of `id`, outermost first (for breadcrumbs). */
+  ancestors(id: string): PageMeta[] {
+    const path: PageMeta[] = [];
+    const seen = new Set<string>();
+    let parent = this.get(id)?.parentId ?? null;
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      const meta = this.get(parent);
+      if (!meta) break;
+      path.unshift(meta);
+      parent = meta.parentId;
+    }
+    return path;
+  }
+
+  /** Whether `id` is `ancestor` or lies inside it. */
+  isWithin(id: string, ancestor: string): boolean {
+    return id === ancestor || this.ancestors(id).some((p) => p.id === ancestor);
   }
 
   /** Call `listener` whenever the page list changes; returns an unsubscribe function. */
@@ -118,17 +186,49 @@ export class Workspace {
     return () => this.pages.unobserve(handler);
   }
 
-  /** Add an empty page and return its id. */
-  create(title = "Untitled"): string {
+  /** Add an empty page (or folder) at the end of `parentId`'s children; returns its id. */
+  create(title = "Untitled", { parentId = null, kind = "page" }: { parentId?: string | null; kind?: NodeKind } = {}): string {
     const id = crypto.randomUUID();
     const at = this.now();
-    this.pages.set(id, { id, title, titleSource: "auto", createdAt: at, updatedAt: at });
+    const siblings = this.children(parentId);
+    const order = (siblings.at(-1)?.order ?? 0) + 1;
+    // A folder's name is always the user's; pages start with titles from content.
+    const titleSource = kind === "folder" ? "manual" : "auto";
+    this.pages.set(id, { id, kind, parentId, order, starred: false, title, titleSource, createdAt: at, updatedAt: at });
     return id;
+  }
+
+  /** Add a folder; returns its id. */
+  createFolder(title = "New folder", parentId: string | null = null): string {
+    return this.create(title, { parentId, kind: "folder" });
+  }
+
+  /**
+   * Move `id` into `parentId`, before `beforeId` (a child of `parentId`) or at
+   * the end. Moving an item into itself or its own descendants is refused.
+   * Returns whether it moved.
+   */
+  move(id: string, parentId: string | null, beforeId?: string): boolean {
+    const meta = this.get(id);
+    if (!meta || (parentId && this.isWithin(parentId, id))) return false;
+    const siblings = this.children(parentId).filter((p) => p.id !== id);
+    const index = beforeId ? siblings.findIndex((p) => p.id === beforeId) : -1;
+    let order: number;
+    if (index < 0) order = (siblings.at(-1)?.order ?? 0) + 1;
+    else if (index === 0) order = siblings[0].order - 1;
+    else order = (siblings[index - 1].order + siblings[index].order) / 2;
+    this.pages.set(id, { ...meta, parentId, order });
+    return true;
+  }
+
+  setStarred(id: string, starred: boolean): void {
+    const meta = this.get(id);
+    if (meta) this.pages.set(id, { ...meta, starred });
   }
 
   /** Give a page a title of the user's choosing; it no longer follows the document. */
   rename(id: string, title: string): void {
-    const page = this.pages.get(id);
+    const page = this.get(id);
     if (page) this.pages.set(id, { ...page, title, titleSource: "manual", updatedAt: this.now() });
   }
 
@@ -137,16 +237,27 @@ export class Workspace {
    * title unless the user renamed the page.
    */
   touch(id: string, autoTitle?: string): void {
-    const page = this.pages.get(id);
+    const page = this.get(id);
     if (!page) return;
     const title = page.titleSource === "auto" && autoTitle ? autoTitle : page.title;
     this.pages.set(id, { ...page, title, updatedAt: this.now() });
   }
 
-  /** Delete a page and its stored document. */
+  /** Every item inside `id`, depth first (not `id` itself). */
+  descendants(id: string): PageMeta[] {
+    return this.children(id).flatMap((child) => [child, ...this.descendants(child.id)]);
+  }
+
+  /**
+   * Delete a page or folder with everything inside it, and the stored
+   * documents of those pages. Close open pages among them first.
+   */
   async remove(id: string): Promise<void> {
-    this.pages.delete(id);
-    await this.storage.remove(pageName(id));
+    const gone = [this.get(id), ...this.descendants(id)].filter((p): p is PageMeta => !!p);
+    this.index.transact(() => {
+      for (const p of gone) this.pages.delete(p.id);
+    });
+    for (const p of gone) if (p.kind === "page") await this.storage.remove(pageName(p.id));
   }
 
   /** Load a page's document; close it when switching away. */

@@ -65,3 +65,89 @@ describe("workspace", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("page tree", () => {
+  const titles = (pages: { title: string }[]) => pages.map((p) => p.title);
+
+  test("should_nest_pages_and_folders_in_creation_order", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const folder = ws.createFolder("Notes");
+    ws.create("First", { parentId: folder });
+    const sub = ws.createFolder("Archive", folder);
+    ws.create("Old", { parentId: sub });
+    ws.create("Top");
+    expect([titles(ws.children(null)), titles(ws.children(folder)), titles(ws.children(sub))]).toEqual([
+      ["Notes", "Top"],
+      ["First", "Archive"],
+      ["Old"],
+    ]);
+  });
+
+  test("should_list_ancestors_outermost_first", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const a = ws.createFolder("A");
+    const b = ws.create("B", { parentId: a });
+    const c = ws.create("C", { parentId: b });
+    expect(titles(ws.ancestors(c))).toEqual(["A", "B"]);
+  });
+
+  test("should_move_before_a_sibling_or_to_the_end", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const one = ws.create("1");
+    ws.create("2");
+    const three = ws.create("3");
+    ws.move(three, null, one);
+    expect(titles(ws.children(null))).toEqual(["3", "1", "2"]);
+    ws.move(three, null);
+    expect(titles(ws.children(null))).toEqual(["1", "2", "3"]);
+  });
+
+  test("should_refuse_to_move_an_item_into_its_own_subtree", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const outer = ws.createFolder("Outer");
+    const inner = ws.createFolder("Inner", outer);
+    expect([ws.move(outer, inner), ws.move(outer, outer), ws.get(outer)?.parentId]).toEqual([false, false, null]);
+  });
+
+  test("should_remove_a_folder_with_everything_inside", async () => {
+    const storage = memoryStorage();
+    const ws = await Workspace.open(storage, clock());
+    const folder = ws.createFolder("Gone");
+    const page = ws.create("Child", { parentId: folder });
+    await (await ws.openPage(page)).close();
+    const kept = ws.create("Kept");
+    await ws.remove(folder);
+    expect([titles(ws.list()), storage.names().includes(`mycel-page-${page}`), ws.get(kept)?.title]).toEqual([
+      ["Kept"],
+      false,
+      "Kept",
+    ]);
+  });
+
+  test("should_keep_folder_names_when_content_changes", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const folder = ws.createFolder("Mine");
+    ws.touch(folder, "Something else");
+    expect(ws.get(folder)?.title).toBe("Mine");
+  });
+
+  test("should_list_starred_and_recent_pages", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const folder = ws.createFolder("F");
+    const a = ws.create("A");
+    ws.create("B");
+    ws.setStarred(folder, true);
+    ws.setStarred(a, true);
+    expect([titles(ws.starred()), titles(ws.recent(1))]).toEqual([["A", "F"], ["B"]]);
+  });
+
+  test("should_read_index_entries_from_before_folders_existed", async () => {
+    const storage = memoryStorage();
+    const doc = new (await import("yjs")).Doc();
+    const { close } = await storage.open("mycel-index", doc);
+    doc.getMap("pages").set("old", { id: "old", title: "Old", titleSource: "auto", createdAt: 5, updatedAt: 5 });
+    await close();
+    const ws = await Workspace.open(storage);
+    expect(ws.get("old")).toMatchObject({ kind: "page", parentId: null, starred: false, order: 5 });
+  });
+});
