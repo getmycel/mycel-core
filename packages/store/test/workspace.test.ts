@@ -27,6 +27,15 @@ describe("workspace", () => {
     expect(ws.get(id)?.title).toBe("Mine");
   });
 
+  test("should_follow_content_again_after_a_rename_is_cleared", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const id = ws.create();
+    ws.rename(id, "Pinned");
+    ws.followContent(id, "From the heading");
+    ws.touch(id, "Edited heading");
+    expect(ws.get(id)?.title).toBe("Edited heading");
+  });
+
   test("should_keep_pages_and_content_across_sessions", async () => {
     const storage = memoryStorage();
     const first = await Workspace.open(storage, clock());

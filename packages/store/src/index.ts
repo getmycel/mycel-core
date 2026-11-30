@@ -233,6 +233,16 @@ export class Workspace {
   }
 
   /**
+   * Let a page's title follow its content again (after a rename), starting
+   * with `autoTitle` when given. Folders keep their names.
+   */
+  followContent(id: string, autoTitle?: string): void {
+    const page = this.get(id);
+    if (!page || page.kind === "folder") return;
+    this.pages.set(id, { ...page, titleSource: "auto", title: autoTitle || "Untitled", updatedAt: this.now() });
+  }
+
+  /**
    * Note that a page changed; `autoTitle` (from its content) replaces the
    * title unless the user renamed the page.
    */
