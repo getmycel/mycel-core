@@ -10,6 +10,7 @@ import {
   MycelEngine,
   blockAt,
   blocksToTypst,
+  cachedPackages,
   initEngine,
   typstToBlocks,
 } from "../src/index";
@@ -170,6 +171,67 @@ describe("WasmEngine", () => {
     engine.setMain("PDF from WebAssembly");
     expect(engine.compile().ok).toBe(true);
     expect(new TextDecoder().decode(engine.pdf().slice(0, 4))).toBe("%PDF");
+  });
+});
+
+/** An in-memory stand-in for the Cache API. */
+function memoryCaches() {
+  const stores = new Map<string, Map<string, Response>>();
+  return {
+    stores,
+    async open(name: string) {
+      const store = stores.get(name) ?? new Map<string, Response>();
+      stores.set(name, store);
+      return {
+        async match(request: string) {
+          return store.get(request)?.clone();
+        },
+        async put(request: string, response: Response) {
+          store.set(request, response);
+        },
+      };
+    },
+  };
+}
+
+describe("package cache", () => {
+  const archive = new Uint8Array([1, 2, 3]);
+  const counting = () => {
+    const calls: string[] = [];
+    return {
+      calls,
+      fetcher: {
+        ...fakeFetcher(),
+        async package(spec: string) {
+          calls.push(spec);
+          return archive;
+        },
+      } satisfies Fetcher,
+    };
+  };
+
+  test("fetches a Universe package once and serves it from the cache after", async () => {
+    const { calls, fetcher } = counting();
+    const cached = cachedPackages(fetcher, memoryCaches());
+    expect(await cached.package("@preview/demo:0.1.0")).toEqual(archive);
+    expect(await cached.package("@preview/demo:0.1.0")).toEqual(archive);
+    expect(calls).toEqual(["@preview/demo:0.1.0"]);
+  });
+
+  test("always fetches packages outside @preview", async () => {
+    const { calls, fetcher } = counting();
+    const cached = cachedPackages(fetcher, memoryCaches());
+    await cached.package("@local/demo:0.1.0");
+    await cached.package("@local/demo:0.1.0");
+    expect(calls).toEqual(["@local/demo:0.1.0", "@local/demo:0.1.0"]);
+  });
+
+  test("falls back to the network when the cache can't be opened", async () => {
+    const { calls, fetcher } = counting();
+    const broken = { open: () => Promise.reject(new Error("quota")) };
+    const cached = cachedPackages(fetcher, broken);
+    expect(await cached.package("@preview/demo:0.1.0")).toEqual(archive);
+    expect(calls).toEqual(["@preview/demo:0.1.0"]);
   });
 });
 

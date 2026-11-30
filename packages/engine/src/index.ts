@@ -251,6 +251,44 @@ export class MycelEngine {
   }
 }
 
+/** The parts of the Cache API that `cachedPackages` uses (the browser's `caches`). */
+export interface PackageCacheStorage {
+  open(name: string): Promise<{
+    match(request: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | undefined>;
+    put(request: string, response: Response): Promise<void>;
+  }>;
+}
+
+/**
+ * Wrap a fetcher so `@preview` packages are kept in the Cache API: Universe
+ * never changes a published version, so a cached archive is used as is.
+ * Other namespaces (local or private packages) and resources always go to
+ * `inner`. Without Cache API support (`storage` missing) it is `inner`.
+ */
+export function cachedPackages(
+  inner: Fetcher,
+  storage: PackageCacheStorage | undefined = globalThis.caches,
+  cacheName = "mycel-packages-v1",
+): Fetcher {
+  if (!storage) return inner;
+  return {
+    async package(spec) {
+      if (!spec.startsWith("@preview/")) return inner.package(spec);
+      const key = universeUrl(spec);
+      // Storage can be unavailable (private mode, quota); fall back to the network.
+      const cache = await storage.open(cacheName).catch(() => undefined);
+      const hit = await cache?.match(key).catch(() => undefined);
+      if (hit) return new Uint8Array(await hit.arrayBuffer());
+      const archive = await inner.package(spec);
+      await cache
+        ?.put(key, new Response(archive.slice(), { headers: { "content-type": "application/gzip" } }))
+        .catch(() => {});
+      return archive;
+    },
+    resource: (kind, descriptor) => inner.resource(kind, descriptor),
+  };
+}
+
 /** A fetcher that talks to Typst Universe and the network directly (dev/demo only). */
 export const directFetcher: Fetcher = {
   async package(spec) {
