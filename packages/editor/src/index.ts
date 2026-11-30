@@ -6,3 +6,6 @@ export * from "./reveal";
 export * from "./content";
 export * from "./doc-attrs";
 export * from "./image";
+export * from "./diagnostics";
+export * from "./format";
+export * from "./typst-paste";
