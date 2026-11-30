@@ -1,5 +1,4 @@
 //! Project files: adding and removing them.
-#![expect(clippy::expect_used, reason = "test helpers fail loudly by design")]
 
 use mycel_world::Engine;
 
