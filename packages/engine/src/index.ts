@@ -173,6 +173,30 @@ export function blockAt(spans: readonly BlockSpan[], offset: number): BlockSpan 
   return best;
 }
 
+/** A diagnostic located on a block of the serialized document. */
+export interface LocatedDiagnostic {
+  diagnostic: Diagnostic;
+  /** The block's path (`BlockSpan.path`), or `null` outside any block (template header, other files). */
+  path: number[] | null;
+}
+
+/**
+ * Locate diagnostics on blocks: those in `docFile` (the serialized document,
+ * whose byte offsets `spans` uses) land on the innermost block containing
+ * their start; the rest get `path: null`.
+ */
+export function locateDiagnostics(
+  diagnostics: readonly Diagnostic[],
+  spans: readonly BlockSpan[],
+  docFile = "/doc.typ",
+): LocatedDiagnostic[] {
+  return diagnostics.map((diagnostic) => {
+    const start = diagnostic.file === docFile ? diagnostic.range?.[0] : undefined;
+    const span = start === undefined ? undefined : blockAt(spans, start);
+    return { diagnostic, path: span?.path ?? null };
+  });
+}
+
 /** A block document in Tiptap JSON form. */
 export type BlockDoc = { type: "doc"; [key: string]: unknown };
 

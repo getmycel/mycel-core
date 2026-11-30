@@ -14,6 +14,7 @@ import {
   templateCatalog,
   withFontStore,
   initEngine,
+  locateDiagnostics,
   typstToBlocks,
 } from "../src/index";
 
@@ -117,6 +118,19 @@ describe("WasmEngine", () => {
     expect(out.ok).toBe(false);
     expect(out.diagnostics[0]).toMatchObject({ severity: "error", file: "/main.typ" });
     expect(out.diagnostics[0].range).toEqual([7, 23]);
+  });
+
+  test("locates a diagnostic on the block it points at", async () => {
+    const engine = engineWithFonts(fakeFetcher());
+    const doc = typstToBlocks("Fine.\n\n- one\n- call #nope(1)\n");
+    const { source, spans } = blocksToTypst(doc);
+    await engine.setFile("/doc.typ", new TextEncoder().encode(source));
+    await engine.setMain('#include "/doc.typ"');
+    const out = await engine.compile();
+    expect(out.ok).toBe(false);
+    const [located] = locateDiagnostics(out.diagnostics, spans);
+    expect(located?.path).toEqual([1, 1]);
+    expect(locateDiagnostics([{ ...out.diagnostics[0]!, file: "/main.typ" }], spans)[0]?.path).toBeNull();
   });
 
   test("maps a click on a page back to the source block", async () => {
