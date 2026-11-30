@@ -40,19 +40,92 @@ export function blockSelection(doc: PmNode, pos: number): Selection {
   return TextSelection.near(doc.resolve(pos + 1));
 }
 
+/** Above this many cells (source × text characters), alignment falls back to a greedy match. */
+const MAX_ALIGN_CELLS = 4_000_000;
+
+/**
+ * How many characters of a block's plain `text` come before the end of
+ * `sourcePrefix`, the block's Typst source up to a point. Markup (`*`, `= `,
+ * `\` escapes, `~` for a no-break space) has no counterpart in the text, so
+ * the two are aligned by their longest common subsequence; the answer is the
+ * shortest text prefix that already holds the whole alignment.
+ */
+export function textOffsetFromSource(sourcePrefix: string, text: string): number {
+  const src = [...sourcePrefix];
+  const txt = [...text];
+  if (src.length * txt.length > MAX_ALIGN_CELLS) {
+    let j = 0;
+    for (const c of src) if (j < txt.length && c === txt[j]) j++;
+    return j;
+  }
+  // row[j]: longest common subsequence of the source so far and txt[..j].
+  let row = new Array<number>(txt.length + 1).fill(0);
+  for (const c of src) {
+    const next = new Array<number>(txt.length + 1).fill(0);
+    for (let j = 1; j <= txt.length; j++) {
+      next[j] = c === txt[j - 1] ? row[j - 1] + 1 : Math.max(row[j], next[j - 1]);
+    }
+    row = next;
+  }
+  const best = row[txt.length];
+  return row.findIndex((length) => length === best);
+}
+
+/**
+ * The document position `offset` characters into the text of the textblock
+ * whose content starts at `contentStart`. Inline atoms (math) take no text.
+ */
+function posAtTextOffset(block: PmNode, contentStart: number, offset: number): number {
+  let pos = contentStart;
+  let remaining = offset;
+  for (let i = 0; i < block.childCount; i++) {
+    const child = block.child(i);
+    if (child.isText) {
+      const length = [...(child.text ?? "")].length;
+      if (remaining <= length) return pos + [...(child.text ?? "")].slice(0, remaining).join("").length;
+      remaining -= length;
+    }
+    pos += child.nodeSize;
+  }
+  return pos;
+}
+
+/**
+ * The caret position for a click in the block at `pos`, given the block's
+ * Typst source up to the clicked point: in its own text for a textblock, in
+ * its first paragraph for a list item. `undefined` when the block has no
+ * such text.
+ */
+export function caretInBlock(doc: PmNode, pos: number, sourcePrefix: string): number | undefined {
+  let node = doc.nodeAt(pos);
+  let contentStart = pos + 1;
+  if (node && !node.isTextblock && node.firstChild?.isTextblock) {
+    node = node.firstChild;
+    contentStart += 1;
+  }
+  if (!node?.isTextblock) return undefined;
+  return posAtTextOffset(node, contentStart, textOffsetFromSource(sourcePrefix, node.textContent));
+}
+
 /**
  * Select the block at `path` and focus the editor without scrolling, so the
- * caller can scroll smoothly and highlight afterwards. Returns the block's
- * position and DOM element, or `null` when the path is stale.
+ * caller can scroll smoothly and highlight afterwards. Given the block's
+ * source up to a clicked point, the caret goes to the matching character.
+ * Returns the block's position and DOM element, or `null` when the path is
+ * stale.
  */
 export function revealBlock(
   editor: Editor,
   path: readonly number[],
+  sourcePrefix?: string,
 ): { pos: number; dom: HTMLElement } | null {
   const { state, view } = editor;
   const pos = posAtPath(state.doc, path);
   if (pos === undefined) return null;
-  view.dispatch(state.tr.setSelection(blockSelection(state.doc, pos)));
+  const caret = sourcePrefix === undefined ? undefined : caretInBlock(state.doc, pos, sourcePrefix);
+  const selection =
+    caret === undefined ? blockSelection(state.doc, pos) : TextSelection.create(state.doc, caret);
+  view.dispatch(state.tr.setSelection(selection));
   // ProseMirror focuses with `preventScroll`.
   view.focus();
   const dom = view.nodeDOM(pos);

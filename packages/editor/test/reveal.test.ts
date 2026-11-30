@@ -4,7 +4,7 @@ import { getSchema } from "@tiptap/core";
 import { Node as PmNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { mycelExtensions } from "../src/schema";
-import { blockSelection, posAtPath } from "../src/reveal";
+import { blockSelection, caretInBlock, posAtPath, textOffsetFromSource } from "../src/reveal";
 
 const schema = getSchema(mycelExtensions());
 const text = (t: string) => ({ type: "text", text: t });
@@ -53,5 +53,41 @@ describe("blockSelection", () => {
     const selection = blockSelection(doc, pos);
     expect(selection).toBeInstanceOf(NodeSelection);
     expect(selection.from).toBe(pos);
+  });
+});
+
+describe("textOffsetFromSource", () => {
+  test("should_skip_heading_markers", () => {
+    expect(textOffsetFromSource("= Intro", "Introduction")).toBe(5);
+  });
+
+  test("should_skip_strong_and_emphasis_markers", () => {
+    expect(textOffsetFromSource("Some *bold* te", "Some bold text")).toBe(12);
+  });
+
+  test("should_skip_escapes_and_shorthands", () => {
+    expect(textOffsetFromSource("a\\*b~c", "a*b\u00a0c")).toBe(5);
+  });
+
+  test("should_return_zero_before_any_text", () => {
+    expect(textOffsetFromSource("- [ ] ", "task")).toBe(0);
+  });
+});
+
+describe("caretInBlock", () => {
+  test("should_place_caret_in_first_paragraph_of_list_item", () => {
+    const pos = posAtPath(doc, [1, 1]) ?? -1;
+    const caret = caretInBlock(doc, pos, "- d");
+    expect(caret).toBeDefined();
+    expect(doc.resolve(caret ?? 0).parent.textContent).toBe("d");
+    expect(doc.resolve(caret ?? 0).parentOffset).toBe(1);
+  });
+
+  test("should_place_caret_mid_text", () => {
+    expect(doc.resolve(caretInBlock(doc, 0, "a") ?? 0).parentOffset).toBe(1);
+  });
+
+  test("should_give_up_on_blocks_without_text", () => {
+    expect(caretInBlock(doc, posAtPath(doc, [2]) ?? -1, "$ x")).toBeUndefined();
   });
 });
