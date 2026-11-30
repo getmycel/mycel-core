@@ -509,7 +509,18 @@ export function withFontStore(inner: Fetcher, base: string): Fetcher {
 /** A fetcher that talks to Typst Universe and the network directly (dev/demo only). */
 export const directFetcher: Fetcher = {
   async package(spec) {
-    const response = await fetch(universeUrl(spec));
+    let response: Response;
+    try {
+      response = await fetch(universeUrl(spec));
+    } catch (error) {
+      // A network failure, most often being offline with the package not cached yet.
+      const offline = globalThis.navigator?.onLine === false;
+      throw new Error(
+        offline
+          ? `package ${spec} isn't downloaded on this device yet, and you're offline`
+          : `package ${spec} couldn't be downloaded: ${String(error)}`,
+      );
+    }
     if (!response.ok) throw new Error(`package ${spec}: HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   },
