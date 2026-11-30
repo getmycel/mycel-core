@@ -48,7 +48,7 @@ pub enum WorldError {
     MalformedArchive(#[from] std::io::Error),
 }
 
-pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, Severity};
+pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, PagePoint, Severity};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
 pub use template::{TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
@@ -182,6 +182,14 @@ impl MycelWorld {
             return Ok(false);
         }
         Ok(self.project.remove(&id).is_some())
+    }
+
+    /// The project's Typst sources (`/main.typ` and every `.typ` file).
+    pub fn project_sources(&self) -> impl Iterator<Item = &Source> {
+        self.project.values().filter_map(|file| match file {
+            ProjectFile::Source(source) => Some(source),
+            ProjectFile::Binary(_) => None,
+        })
     }
 
     fn set_source_at(&mut self, id: FileId, text: &str) {

@@ -2,14 +2,14 @@
 //! server) and WebAssembly builds.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 
 use typst::WorldExt;
 use typst::diag::{self, SourceDiagnostic};
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Point};
-use typst::syntax::{FileId, VirtualRoot};
+use typst::syntax::{FileId, LinkedNode, Side, Source, SyntaxKind, VirtualRoot};
 use typst_layout::PagedDocument;
 
 use crate::{MycelWorld, Request};
@@ -33,7 +33,15 @@ pub struct CompileOutput {
     /// warnings were, but `false` means the previous preview should be kept).
     pub ok: bool,
     /// One SVG string per page. Empty if compilation failed.
+    ///
+    /// With [`Engine::set_reuse_pages`] on, a page that the previous
+    /// successful compile already rendered is an empty string instead: reuse
+    /// the SVG that came with the same key in [`CompileOutput::page_keys`].
     pub pages: Vec<String>,
+    /// A key per page that changes whenever the page's content does, so a
+    /// preview can leave unchanged pages alone.
+    #[serde(default)]
+    pub page_keys: Vec<String>,
     /// Errors and warnings, with file and byte range when known.
     pub diagnostics: Vec<Diagnostic>,
     /// Things the host should fetch before compiling again.
@@ -96,6 +104,21 @@ pub enum Jump {
     },
 }
 
+/// A point on a page of the compiled document.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PagePoint {
+    /// Zero-based page index.
+    pub page: usize,
+    /// Horizontal position in points from the page's left edge.
+    pub x: f64,
+    /// Vertical position in points from the page's top edge.
+    pub y: f64,
+}
+
+/// How many syntax leaves [`Engine::jump_from_cursor`] looks past the cursor,
+/// each way, for text that ended up in the document.
+const CURSOR_SEARCH_LEAVES: usize = 32;
+
 /// The start of Typst's warning for a font family no font provides.
 const UNKNOWN_FONT: &str = "unknown font family: ";
 
@@ -105,6 +128,13 @@ pub struct Engine {
     /// The world being compiled; mutate it to feed files and resources.
     pub world: MycelWorld,
     document: Option<PagedDocument>,
+    /// The project's sources as `document` was compiled from them: spans in
+    /// the document point into these, not into later edits.
+    document_sources: HashMap<FileId, Source>,
+    /// Whether unchanged pages are left out of [`CompileOutput::pages`].
+    reuse_pages: bool,
+    /// Keys of the pages the last successful compile returned.
+    page_keys: HashSet<u128>,
     /// Font families already requested, so a missing one is asked for once.
     requested_fonts: HashSet<String>,
 }
@@ -115,7 +145,15 @@ impl Engine {
         Self::default()
     }
 
-    /// Compile `/main.typ` and render every page to SVG.
+    /// Leave pages that the previous successful compile returned out of
+    /// later outputs (as empty strings), so hosts that keep the previous SVGs
+    /// skip rendering and transferring them again. Off by default.
+    pub fn set_reuse_pages(&mut self, reuse: bool) {
+        self.reuse_pages = reuse;
+    }
+
+    /// Compile `/main.typ` and render every page to SVG (see
+    /// [`Engine::set_reuse_pages`] for leaving unchanged pages out).
     pub fn compile(&mut self) -> CompileOutput {
         self.world.take_requests();
         let result = typst::compile::<PagedDocument>(&self.world);
@@ -126,9 +164,25 @@ impl Engine {
         match result.output {
             Ok(document) => {
                 let opts = typst_svg::SvgOptions::default();
-                output.pages = document.pages().iter().map(|p| typst_svg::svg(p, &opts)).collect();
+                let keys: Vec<u128> = document.pages().iter().map(typst::utils::hash128).collect();
+                output.pages = document
+                    .pages()
+                    .iter()
+                    .zip(&keys)
+                    .map(|(page, key)| {
+                        if self.reuse_pages && self.page_keys.contains(key) {
+                            String::new()
+                        } else {
+                            typst_svg::svg(page, &opts)
+                        }
+                    })
+                    .collect();
+                output.page_keys = keys.iter().map(|key| format!("{key:032x}")).collect();
                 output.ok = true;
+                self.page_keys = keys.into_iter().collect();
                 self.document = Some(document);
+                self.document_sources =
+                    self.world.project_sources().map(|source| (source.id(), source.clone())).collect();
             }
             Err(errors) => {
                 diagnostics.extend(errors.iter().map(|d| self.diagnostic(d)));
@@ -198,6 +252,51 @@ impl Engine {
                 y: target.point.y.to_pt(),
             },
         })
+    }
+
+    /// Where the text at byte `offset` of the project file `path` (e.g.
+    /// `/doc.typ`) appears in the last successfully compiled document, for
+    /// scrolling a preview to the editor's cursor. Offsets are into the file
+    /// as it was for that compile.
+    ///
+    /// Only text maps to the document, so when the cursor isn't in text the
+    /// nearest text after it is used (or before it, failing that). Returns
+    /// every place the text appears, usually one; empty when nothing was
+    /// compiled yet, the file isn't part of that compile or nothing near the
+    /// cursor shows up in the document.
+    pub fn jump_from_cursor(&self, path: &str, offset: usize) -> Vec<PagePoint> {
+        let (Some(document), Ok(id)) = (self.document.as_ref(), crate::project_id(path)) else {
+            return Vec::new();
+        };
+        let Some(source) = self.document_sources.get(&id) else { return Vec::new() };
+        let root = LinkedNode::new(source.root());
+        let Some(start) = root
+            .leaf_at(offset.min(source.text().len()), Side::Before)
+            .or_else(|| root.leaf_at(offset, Side::After))
+        else {
+            return Vec::new();
+        };
+        let is_text = |node: &LinkedNode| matches!(node.kind(), SyntaxKind::Text | SyntaxKind::MathText);
+        let after = std::iter::successors(Some(start.clone()), LinkedNode::next_leaf);
+        let before = std::iter::successors(start.prev_leaf(), LinkedNode::prev_leaf);
+        after
+            .take(CURSOR_SEARCH_LEAVES)
+            .chain(before.take(CURSOR_SEARCH_LEAVES))
+            .filter(is_text)
+            .map(|leaf| {
+                // Inside the leaf, so `jump_from_cursor` finds this one.
+                let cursor = if leaf.range().contains(&offset) { offset } else { leaf.offset() + 1 };
+                typst_ide::jump_from_cursor(document, source, cursor)
+            })
+            .find(|positions| !positions.is_empty())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|position| PagePoint {
+                page: position.page.get() - 1,
+                x: position.point.x.to_pt(),
+                y: position.point.y.to_pt(),
+            })
+            .collect()
     }
 
     fn diagnostic(&self, diag: &SourceDiagnostic) -> Diagnostic {

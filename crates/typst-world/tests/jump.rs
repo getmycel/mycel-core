@@ -66,3 +66,69 @@ fn jump_should_serialize_with_type_tag() {
 
     assert_eq!(json, r#"{"type":"file","file":"/doc.typ","offset":4}"#);
 }
+
+#[test]
+fn jump_from_cursor_should_find_text_on_its_page() {
+    let engine = engine_with_doc("First\n#pagebreak()\nSecond page");
+
+    let points = engine.jump_from_cursor("/doc.typ", "First\n#pagebreak()\nSec".len());
+
+    assert_eq!(points.iter().map(|p| p.page).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn jump_from_cursor_should_use_nearest_text_when_cursor_is_in_markup() {
+    let engine = engine_with_doc("= Heading\n\nBody");
+
+    // Offset 0 is the `=` marker, which has no place in the document.
+    let points = engine.jump_from_cursor("/doc.typ", 0);
+
+    assert_eq!(points.len(), 1);
+}
+
+#[test]
+fn jump_from_cursor_should_use_shown_sources_when_later_compile_fails() {
+    let doc = "First\n#pagebreak()\nSecond page";
+    let mut engine = engine_with_doc(doc);
+    // A failing edit that shifts every offset: the preview still shows the
+    // old document, and offsets come from its source.
+    let broken = format!("#let x = (\n{doc}");
+    engine.world.set_file("/doc.typ", broken.into_bytes()).expect("valid path");
+    assert!(!engine.compile().ok);
+
+    let points = engine.jump_from_cursor("/doc.typ", doc.len() - 2);
+
+    assert_eq!(points.iter().map(|p| p.page).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn jump_from_cursor_should_return_nothing_when_file_is_unknown() {
+    let engine = engine_with_doc("Hello");
+
+    assert_eq!(engine.jump_from_cursor("/other.typ", 0), []);
+}
+
+#[test]
+fn compile_should_leave_out_unchanged_pages_when_reusing_pages() {
+    let mut engine = engine_with_doc("One\n#pagebreak()\nTwo");
+    engine.set_reuse_pages(true);
+    let first = engine.compile();
+    engine.world.set_file("/doc.typ", b"One\n#pagebreak()\nTwo changed".to_vec()).expect("valid path");
+
+    let second = engine.compile();
+
+    let rendered: Vec<bool> = second.pages.iter().map(|svg| !svg.is_empty()).collect();
+    assert_eq!(
+        (rendered, first.page_keys[0] == second.page_keys[0], first.page_keys[1] == second.page_keys[1]),
+        (vec![false, true], true, false),
+    );
+}
+
+#[test]
+fn compile_should_render_every_page_when_not_reusing_pages() {
+    let mut engine = engine_with_doc("One\n#pagebreak()\nTwo");
+
+    let output = engine.compile();
+
+    assert!(output.pages.iter().all(|svg| svg.starts_with("<svg")));
+}

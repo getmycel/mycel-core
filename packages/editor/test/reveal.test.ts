@@ -4,7 +4,7 @@ import { getSchema } from "@tiptap/core";
 import { Node as PmNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { mycelExtensions } from "../src/schema";
-import { blockSelection, caretInBlock, posAtPath, textOffsetFromSource } from "../src/reveal";
+import { blockSelection, caretInBlock, caretLocation, posAtPath, textOffsetFromSource } from "../src/reveal";
 
 const schema = getSchema(mycelExtensions());
 const text = (t: string) => ({ type: "text", text: t });
@@ -89,5 +89,18 @@ describe("caretInBlock", () => {
 
   test("should_give_up_on_blocks_without_text", () => {
     expect(caretInBlock(doc, posAtPath(doc, [2]) ?? -1, "$ x")).toBeUndefined();
+  });
+});
+
+describe("caretLocation", () => {
+  test("should_return_textblock_path_and_text_before_caret", () => {
+    // In the second item's paragraph ("d"), after its only character.
+    const pos = (posAtPath(doc, [1, 1, 0]) ?? -1) + 2;
+    expect(caretLocation(TextSelection.create(doc, pos))).toEqual({ path: [1, 1, 0], text: "d" });
+  });
+
+  test("should_end_path_at_node_when_atom_is_selected", () => {
+    const selection = NodeSelection.create(doc, posAtPath(doc, [2]) ?? -1);
+    expect(caretLocation(selection)).toEqual({ path: [2], text: "" });
   });
 });

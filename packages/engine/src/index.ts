@@ -34,6 +34,11 @@ export interface CompileOutput {
   ok: boolean;
   /** One SVG string per page. */
   pages: string[];
+  /**
+   * A key per page that changes with the page's content: a preview can leave
+   * pages whose key it already shows alone.
+   */
+  pageKeys: string[];
   diagnostics: Diagnostic[];
   requests: Request[];
 }
@@ -159,6 +164,72 @@ export type Jump =
   /** An internal link: zero-based page, points from its top left. */
   | { type: "position"; page: number; x: number; y: number };
 
+/** A point on a page: zero-based page, points from its top left. */
+export interface PagePoint {
+  page: number;
+  x: number;
+  y: number;
+}
+
+/** Above this many cells (text × source characters), alignment falls back to a greedy match. */
+const MAX_ALIGN_CELLS = 4_000_000;
+
+/**
+ * How many characters of a block's Typst `source` come before the point that
+ * matches the end of `textPrefix`, the block's plain text up to a caret. The
+ * two are aligned by their longest common subsequence (markup has no
+ * counterpart in the text); the answer is the shortest source prefix that
+ * already holds the whole alignment. The inverse of `textOffsetFromSource`
+ * in `@mycel/editor`.
+ */
+export function sourceOffsetFromText(textPrefix: string, source: string): number {
+  const txt = [...textPrefix];
+  const src = [...source];
+  if (txt.length * src.length > MAX_ALIGN_CELLS) {
+    let j = 0;
+    for (const c of txt) {
+      while (j < src.length && src[j] !== c) j++;
+      if (j < src.length) j++;
+    }
+    return j;
+  }
+  // row[j]: longest common subsequence of the text so far and src[..j].
+  let row = new Array<number>(src.length + 1).fill(0);
+  for (const c of txt) {
+    const next = new Array<number>(src.length + 1).fill(0);
+    for (let j = 1; j <= src.length; j++) {
+      next[j] = c === src[j - 1] ? row[j - 1] + 1 : Math.max(row[j], next[j - 1]);
+    }
+    row = next;
+  }
+  const best = row[src.length];
+  return row.findIndex((length) => length === best);
+}
+
+/**
+ * The byte offset in the serialized document (`source`, UTF-8) of a caret
+ * given as the path of the block it is in (down to its textblock) and that
+ * textblock's text before it. The innermost span on the path is used, so a
+ * path into a block the serializer didn't record still lands near it.
+ * `undefined` when no span lies on the path.
+ */
+export function cursorOffset(
+  spans: readonly BlockSpan[],
+  source: Uint8Array,
+  path: readonly number[],
+  textBefore: string,
+): number | undefined {
+  let best: BlockSpan | undefined;
+  for (const span of spans) {
+    if (span.path.length > path.length || !span.path.every((index, i) => index === path[i])) continue;
+    if (!best || span.path.length > best.path.length) best = span;
+  }
+  if (!best) return undefined;
+  const block = new TextDecoder().decode(source.subarray(best.start, best.end));
+  const chars = sourceOffsetFromText(textBefore, block);
+  return best.start + new TextEncoder().encode([...block].slice(0, chars).join("")).length;
+}
+
 /**
  * The innermost block whose serialized source contains `offset`, or
  * `undefined`. Spans nest (a list contains its items), so the shortest
@@ -263,8 +334,14 @@ export interface EngineCore {
   resolveResource(kind: string, key: string, response: ResourceResponse): Promise<void>;
   setContext(name: string, data: Uint8Array): Promise<void>;
   setToday(year: number, month: number, day: number): Promise<void>;
-  compile(): Promise<CompileOutput>;
   jumpFromClick(page: number, x: number, y: number): Promise<Jump | null>;
+  /** Where the text at byte `offset` of `path` appears in the last good document. */
+  jumpFromCursor(path: string, offset: number): Promise<PagePoint[]>;
+  /**
+   * Compile. A page the previous successful compile returned may come back
+   * as an empty string; `MycelEngine.compile` fills it in from its key.
+   */
+  compile(): Promise<CompileOutput>;
   packageFunctions(spec: string): Promise<{ functions: FunctionInfo[]; requests: Request[] }>;
   templateStarter(
     spec: string,
@@ -297,6 +374,7 @@ export function wasmCore(): EngineCore {
     setToday: async (year, month, day) => inner.setToday(year, month, day),
     compile: async () => JSON.parse(inner.compile()),
     jumpFromClick: async (page, x, y) => JSON.parse(inner.jumpFromClick(page, x, y)),
+    jumpFromCursor: async (path, offset) => JSON.parse(inner.jumpFromCursor(path, offset)),
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
     templateStarter: async (spec) => JSON.parse(inner.templateStarter(spec)),
     templateFile: async (spec, path) => inner.templateFile(spec, path),
@@ -311,6 +389,8 @@ export class MycelEngine {
   /** Requests being fetched, so repeated compiles don't fetch twice. */
   private inFlight = new Map<string, Promise<void>>();
   private today: Promise<void>;
+  /** The last successful compile's SVGs by page key, to fill in reused pages. */
+  private pageCache = new Map<string, string>();
 
   /** With no `core`, the WebAssembly engine (call `initEngine` first). */
   constructor(
@@ -342,10 +422,15 @@ export class MycelEngine {
     return this.core.setContext(name, new TextEncoder().encode(JSON.stringify(value)));
   }
 
-  /** One compile. */
+  /** One compile; every page comes with its SVG. */
   async compile(): Promise<CompileOutput> {
     await this.today;
-    return this.core.compile();
+    const output = await this.core.compile();
+    if (!output.ok) return output;
+    const keys = output.pageKeys ?? [];
+    const pages = output.pages.map((svg, i) => svg || (this.pageCache.get(keys[i]) ?? ""));
+    this.pageCache = new Map(keys.map((key, i) => [key, pages[i]]));
+    return { ...output, pages, pageKeys: keys };
   }
 
   /**
@@ -354,6 +439,15 @@ export class MycelEngine {
    */
   jumpFromClick(page: number, x: number, y: number): Promise<Jump | null> {
     return this.core.jumpFromClick(page, x, y);
+  }
+
+  /**
+   * Where the text at byte `offset` of the project file `path` (`/doc.typ`)
+   * appears in the last successfully compiled document, whose source the
+   * offset must point into. Empty when it doesn't appear.
+   */
+  jumpFromCursor(path: string, offset: number): Promise<PagePoint[]> {
+    return this.core.jumpFromCursor(path, offset);
   }
 
   /** Serialize a block document to Typst (with block spans). */

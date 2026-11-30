@@ -11,6 +11,8 @@ import {
   blockAt,
   blocksToTypst,
   cachedPackages,
+  cursorOffset,
+  sourceOffsetFromText,
   templateCatalog,
   withFontStore,
   initEngine,
@@ -364,5 +366,63 @@ describe("block conversion", () => {
 
   test("invalid documents throw", async () => {
     expect(() => blocksToTypst({ type: "doc", content: [{ type: "nope" }] })).toThrow(/unknown node type/);
+  });
+});
+
+describe("preview updates", () => {
+  test("pages that didn't change keep their key and SVG", async () => {
+    const engine = engineWithFonts(fakeFetcher());
+    await engine.setMain("One\n#pagebreak()\nTwo");
+    const first = await engine.compile();
+    await engine.setMain("One\n#pagebreak()\nTwo, changed");
+    const second = await engine.compile();
+    expect([second.pageKeys[0] === first.pageKeys[0], second.pageKeys[1] === first.pageKeys[1]]).toEqual([true, false]);
+    // The engine leaves the unchanged page out; MycelEngine fills it back in.
+    expect(second.pages[0]).toBe(first.pages[0]);
+  });
+
+  test("jumpFromCursor finds the caret's text on its page", async () => {
+    const engine = engineWithFonts(fakeFetcher());
+    const doc = "First\n#pagebreak()\nSecond";
+    await engine.setFile("/doc.typ", new TextEncoder().encode(doc));
+    await engine.setMain('#include "/doc.typ"');
+    expect((await engine.compile()).ok).toBe(true);
+    const points = await engine.jumpFromCursor("/doc.typ", doc.indexOf("Second") + 2);
+    expect(points.map((p) => p.page)).toEqual([1]);
+  });
+});
+
+describe("sourceOffsetFromText", () => {
+  test("skips markup the text doesn't have", () => {
+    expect(sourceOffsetFromText("Hello bo", "= Hello *bold*")).toBe("= Hello *bo".length);
+  });
+
+  test("is 0 before any text", () => {
+    expect(sourceOffsetFromText("", "= Title")).toBe(0);
+  });
+});
+
+describe("cursorOffset", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  const heading = "= Ünïcode";
+  const item = "- item *one*";
+  const source = new TextEncoder().encode(`${heading}\n\n${item}\n`);
+  const itemStart = bytes(`${heading}\n\n`);
+  const spans = [
+    { path: [0], id: null, start: 0, end: bytes(heading) },
+    { path: [1], id: null, start: itemStart, end: itemStart + bytes(item) },
+    { path: [1, 0], id: null, start: itemStart, end: itemStart + bytes(item) },
+  ];
+
+  test("maps text before the caret to a UTF-8 byte offset", () => {
+    expect(cursorOffset(spans, source, [0], "Ünï")).toBe(new TextEncoder().encode("= Ünï").length);
+  });
+
+  test("uses the innermost span on the caret's path", () => {
+    expect(cursorOffset(spans, source, [1, 0, 0], "item o")).toBe(itemStart + "- item *o".length);
+  });
+
+  test("is undefined when no span is on the path", () => {
+    expect(cursorOffset(spans, source, [5, 0], "x")).toBeUndefined();
   });
 });

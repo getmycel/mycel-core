@@ -132,6 +132,31 @@ export function revealBlock(
   return dom instanceof HTMLElement ? { pos, dom } : null;
 }
 
+/** Where the caret is, for finding it in the preview (`cursorOffset` in `@mycel/engine`). */
+export interface CaretLocation {
+  /** Child indices from the root down to the caret's textblock (or the selected node). */
+  path: number[];
+  /** The textblock's text before the caret; empty for a selected node. */
+  text: string;
+}
+
+/**
+ * The editor caret as a block path and the text before it in its textblock.
+ * For a node selection (math, raw Typst) the path ends at the node.
+ */
+export function caretLocation(selection: Selection): CaretLocation {
+  // A node selection's head is after the node; its start is before it.
+  const $pos = selection instanceof NodeSelection ? selection.$from : selection.$head;
+  const path: number[] = [];
+  for (let depth = 0; depth < $pos.depth; depth++) path.push($pos.index(depth));
+  if (selection instanceof NodeSelection) {
+    path.push($pos.index($pos.depth));
+    return { path, text: "" };
+  }
+  const text = $pos.parent.isTextblock ? $pos.parent.textBetween(0, $pos.parentOffset, undefined, "") : "";
+  return { path, text };
+}
+
 const highlightKey = new PluginKey<DecorationSet>("mycelRevealHighlight");
 
 /** Mark the block at `pos` with the `mycel-revealed` class until the next edit or selection change. */

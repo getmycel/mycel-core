@@ -23,7 +23,10 @@ impl WasmEngine {
     /// A new engine with the embedded default fonts.
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
-        Self { engine: Engine::new() }
+        let mut engine = Engine::new();
+        // The JS side (`MycelEngine`) keeps the previous pages' SVGs.
+        engine.set_reuse_pages(true);
+        Self { engine }
     }
 
     /// Replace the source of `/main.typ`.
@@ -107,7 +110,9 @@ impl WasmEngine {
     }
 
     /// Compile and return the JSON form of `CompileOutput`
-    /// (`{ ok, pages: [svg], diagnostics, requests }`).
+    /// (`{ ok, pages: [svg], pageKeys, diagnostics, requests }`). Pages the
+    /// previous successful compile returned are empty strings: reuse the SVG
+    /// with the same key.
     pub fn compile(&mut self) -> String {
         serde_json::to_string(&self.engine.compile()).unwrap_or_else(|e| {
             format!(r#"{{"ok":false,"pages":[],"diagnostics":[{{"severity":"error","message":{:?},"hints":[],"file":null,"range":null}}],"requests":[]}}"#, e.to_string())
@@ -124,6 +129,16 @@ impl WasmEngine {
         // fail; fall back to "no jump" rather than panicking regardless.
         serde_json::to_string(&self.engine.jump_from_click(page, x, y))
             .unwrap_or_else(|_| "null".to_owned())
+    }
+
+    /// Where the text at byte `offset` of the project file `path` appears in
+    /// the last successfully compiled document: the JSON form of
+    /// `[{ page, x, y }]` (zero-based page, points from its top left corner),
+    /// empty when it doesn't appear.
+    #[wasm_bindgen(js_name = jumpFromCursor)]
+    pub fn jump_from_cursor(&self, path: &str, offset: usize) -> String {
+        serde_json::to_string(&self.engine.jump_from_cursor(path, offset))
+            .unwrap_or_else(|_| "[]".to_owned())
     }
 
     /// The functions the package `spec` exports, as the JSON form of
