@@ -105,6 +105,18 @@ impl WasmEngine {
         })
     }
 
+    /// Map a click on a rendered page (zero-based `page`, `x`/`y` in points
+    /// from its top left corner) to the JSON form of `Jump`
+    /// (`{"type":"file","file":"/doc.typ","offset":12}`, `{"type":"url",..}`,
+    /// `{"type":"position",..}`), or `null` when nothing is there.
+    #[wasm_bindgen(js_name = jumpFromClick)]
+    pub fn jump_from_click(&self, page: usize, x: f64, y: f64) -> String {
+        // `Option<Jump>` holds only strings and numbers, so encoding can't
+        // fail; fall back to "no jump" rather than panicking regardless.
+        serde_json::to_string(&self.engine.jump_from_click(page, x, y))
+            .unwrap_or_else(|_| "null".to_owned())
+    }
+
     /// Export the last successful compilation as PDF.
     ///
     /// # Errors

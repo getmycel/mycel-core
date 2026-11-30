@@ -46,7 +46,7 @@ pub enum WorldError {
     MalformedArchive(#[from] std::io::Error),
 }
 
-pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Severity};
+pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, Severity};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
 
 use std::collections::HashMap;
@@ -372,5 +372,11 @@ impl World for MycelWorld {
 
     fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
         self.today
+    }
+}
+
+impl typst_ide::IdeWorld for MycelWorld {
+    fn upcast(&self) -> &dyn World {
+        self
     }
 }

@@ -2,9 +2,13 @@
 //! server) and WebAssembly builds.
 
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroUsize;
+
 use typst::WorldExt;
-use typst::syntax::VirtualRoot;
 use typst::diag::{self, SourceDiagnostic};
+use typst::introspection::PagedPosition;
+use typst::layout::{Abs, Point};
+use typst::syntax::{FileId, VirtualRoot};
 use typst_layout::PagedDocument;
 
 use crate::{MycelWorld, Request};
@@ -60,6 +64,35 @@ pub struct Diagnostic {
     pub file: Option<String>,
     /// Byte range in that file.
     pub range: Option<(usize, usize)>,
+}
+
+/// Where a click in the rendered document leads, from [`Engine::jump_from_click`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Jump {
+    /// A position in a source file.
+    #[serde(rename_all = "camelCase")]
+    File {
+        /// The file, named like [`Diagnostic::file`] (`/doc.typ`).
+        file: String,
+        /// Byte offset in that file.
+        offset: usize,
+    },
+    /// An external link.
+    Url {
+        /// The link target.
+        url: String,
+    },
+    /// An internal link to a point in the document.
+    #[serde(rename_all = "camelCase")]
+    Position {
+        /// Zero-based page index.
+        page: usize,
+        /// Horizontal position in points from the page's left edge.
+        x: f64,
+        /// Vertical position in points from the page's top edge.
+        y: f64,
+    },
 }
 
 /// Owns a world and the last successfully compiled document.
@@ -122,11 +155,35 @@ impl Engine {
         self.document.as_ref()
     }
 
+    /// Map a click on a rendered page of the last successfully compiled
+    /// document to what it shows: the source position of the clicked text
+    /// or element, or a link's target. `page` is zero-based and `x`/`y` are
+    /// points from the page's top left corner, the units of the SVG's
+    /// `viewBox`.
+    ///
+    /// Returns `None` when nothing was compiled yet, the page doesn't exist,
+    /// or nothing at that point comes from a source file. Positions resolve
+    /// against the world's *current* sources, so call this before changing
+    /// them, or accept that offsets may be stale after an edit.
+    pub fn jump_from_click(&self, page: usize, x: f64, y: f64) -> Option<Jump> {
+        let document = self.document.as_ref()?;
+        let position = PagedPosition {
+            page: NonZeroUsize::new(page.checked_add(1)?)?,
+            point: Point::new(Abs::pt(x), Abs::pt(y)),
+        };
+        Some(match typst_ide::jump_from_click(&self.world, document, &position)? {
+            typst_ide::Jump::File(id, offset) => Jump::File { file: file_name(id), offset },
+            typst_ide::Jump::Url(url) => Jump::Url { url: url.to_string() },
+            typst_ide::Jump::Position(target) => Jump::Position {
+                page: target.page.get() - 1,
+                x: target.point.x.to_pt(),
+                y: target.point.y.to_pt(),
+            },
+        })
+    }
+
     fn diagnostic(&self, diag: &SourceDiagnostic) -> Diagnostic {
-        let file = diag.span.id().map(|id| match id.root() {
-            VirtualRoot::Project => id.vpath().get_with_slash().to_string(),
-            VirtualRoot::Package(spec) => format!("{spec}{}", id.vpath().get_with_slash()),
-        });
+        let file = diag.span.id().map(file_name);
         let range = self.world.range(diag.span).map(|r| (r.start, r.end));
         Diagnostic {
             severity: match diag.severity {
@@ -138,5 +195,14 @@ impl Engine {
             file,
             range,
         }
+    }
+}
+
+/// A file's name as shown to the host: `/main.typ` in the project, or
+/// `@preview/foo:0.1.0/lib.typ` in a package.
+fn file_name(id: FileId) -> String {
+    match id.root() {
+        VirtualRoot::Project => id.vpath().get_with_slash().to_string(),
+        VirtualRoot::Package(spec) => format!("{spec}{}", id.vpath().get_with_slash()),
     }
 }

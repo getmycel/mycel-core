@@ -53,6 +53,29 @@ export interface Serialized {
   spans: BlockSpan[];
 }
 
+/** Where a click in the preview leads (`MycelEngine.jumpFromClick`). */
+export type Jump =
+  /** A byte offset in a source file, e.g. `/doc.typ`. */
+  | { type: "file"; file: string; offset: number }
+  /** An external link. */
+  | { type: "url"; url: string }
+  /** An internal link: zero-based page, points from its top left. */
+  | { type: "position"; page: number; x: number; y: number };
+
+/**
+ * The innermost block whose serialized source contains `offset`, or
+ * `undefined`. Spans nest (a list contains its items), so the shortest
+ * containing span wins.
+ */
+export function blockAt(spans: readonly BlockSpan[], offset: number): BlockSpan | undefined {
+  let best: BlockSpan | undefined;
+  for (const span of spans) {
+    if (offset < span.start || offset >= span.end) continue;
+    if (!best || span.end - span.start < best.end - best.start) best = span;
+  }
+  return best;
+}
+
 /** A block document in Tiptap JSON form. */
 export type BlockDoc = { type: "doc"; [key: string]: unknown };
 
@@ -123,6 +146,14 @@ export class MycelEngine {
   /** One synchronous compile. */
   compile(): CompileOutput {
     return JSON.parse(this.inner.compile());
+  }
+
+  /**
+   * What a click at `x`/`y` (points, the SVG's `viewBox` units) on the
+   * zero-based `page` of the last successful compile shows, or `null`.
+   */
+  jumpFromClick(page: number, x: number, y: number): Jump | null {
+    return JSON.parse(this.inner.jumpFromClick(page, x, y));
   }
 
   pdf(): Uint8Array {

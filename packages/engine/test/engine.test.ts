@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   type Fetcher,
   MycelEngine,
+  blockAt,
   blocksToTypst,
   initEngine,
   typstToBlocks,
@@ -81,6 +82,25 @@ describe("WasmEngine", () => {
     expect(out.diagnostics[0].range).toEqual([7, 23]);
   });
 
+  test("maps a click on a page back to the source block", () => {
+    const engine = engineWithFonts(fakeFetcher());
+    const doc = typstToBlocks("First paragraph.\n\n- one\n- two\n");
+    const { source, spans } = blocksToTypst(doc);
+    engine.setFile("/doc.typ", new TextEncoder().encode(source));
+    engine.setMain('#set page(width: 200pt, height: 80pt, margin: 0pt)\n#include "/doc.typ"');
+    expect(engine.compile().ok).toBe(true);
+    const jump = engine.jumpFromClick(0, 3, 6);
+    expect(jump).toMatchObject({ type: "file", file: "/doc.typ" });
+    expect(jump?.type === "file" && blockAt(spans, jump.offset)?.path).toEqual([0]);
+  });
+
+  test("reports no jump for empty space", () => {
+    const engine = engineWithFonts(fakeFetcher());
+    engine.setMain("#set page(width: 200pt, height: 80pt, margin: 0pt)\nHi");
+    expect(engine.compile().ok).toBe(true);
+    expect(engine.jumpFromClick(0, 190, 70)).toBeNull();
+  });
+
   test("exports PDF", () => {
     const engine = engineWithFonts(fakeFetcher());
     engine.setMain("PDF from WebAssembly");
@@ -97,6 +117,17 @@ describe("block conversion", () => {
     const { source: again, spans } = blocksToTypst(doc);
     expect(again).toBe(source);
     expect(spans.length).toBeGreaterThan(0);
+  });
+
+  test("blockAt picks the innermost block containing an offset", () => {
+    const spans = [
+      { path: [0, 0], id: null, start: 2, end: 6 },
+      { path: [0, 1], id: null, start: 7, end: 12 },
+      { path: [0], id: null, start: 0, end: 12 },
+    ];
+    expect(blockAt(spans, 8)?.path).toEqual([0, 1]);
+    expect(blockAt(spans, 1)?.path).toEqual([0]);
+    expect(blockAt(spans, 12)).toBeUndefined();
   });
 
   test("invalid documents throw", () => {

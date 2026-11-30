@@ -14,6 +14,7 @@ embed-fonts = ["dep:typst-assets"]
 typst.workspace = true
 typst-layout = "0.15.1"
 typst-svg.workspace = true
+typst-ide.workspace = true
 typst-pdf.workspace = true
 typst-assets = { version = "0.15.1", features = ["fonts"], optional = true }
 serde.workspace = true
