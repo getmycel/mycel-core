@@ -39,8 +39,13 @@ export const DocAttrsSync = Extension.create<DocAttrsSyncOptions>({
     return [
       new Plugin<boolean>({
         key: syncKey,
-        // Whether the latest transaction changed attributes locally.
-        state: { init: () => false, apply: (tr) => changesDocAttrs(tr) },
+        // Whether the latest transaction changed attributes locally. Other
+        // plugins may append transactions to it (trailing node, Yjs); those
+        // keep the flag, or the change would never be written.
+        state: {
+          init: () => false,
+          apply: (tr, changed) => changesDocAttrs(tr) || (Boolean(tr.getMeta("appendedTransaction")) && changed),
+        },
         view(view) {
           /** Writes are held back until the map's values are in the document. */
           let ready = false;
