@@ -9,6 +9,8 @@
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 
+export * from "./assets";
+
 /** Where Yjs documents are kept between sessions. */
 export interface DocStorage {
   /**
@@ -87,6 +89,11 @@ export interface OpenPage {
   fragment: Y.XmlFragment;
   /** Document attributes ProseMirror's Yjs binding doesn't carry, e.g. `template`. */
   attrs: Y.Map<unknown>;
+  /**
+   * The page's other project files: path relative to the document (e.g.
+   * `assets/photo.png`) → asset key in the workspace's `AssetStore`.
+   */
+  files: Y.Map<string>;
   /** Stop saving and release the document; resolves once storage let go. */
   close(): Promise<void>;
 }
@@ -279,6 +286,7 @@ export class Workspace {
       doc,
       fragment: doc.getXmlFragment("default"),
       attrs: doc.getMap("attrs"),
+      files: doc.getMap<string>("files"),
       close: async () => {
         await close();
         doc.destroy();
