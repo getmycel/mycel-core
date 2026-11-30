@@ -46,6 +46,11 @@ pub struct CompileOutput {
     pub diagnostics: Vec<Diagnostic>,
     /// Things the host should fetch before compiling again.
     pub requests: Vec<Request>,
+    /// The project files this compile read, as absolute paths
+    /// (`/assets/photo.png`), sorted; `/main.typ` is left out. A project
+    /// file missing here isn't used by the document.
+    #[serde(default)]
+    pub files_read: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +161,7 @@ impl Engine {
     /// [`Engine::set_reuse_pages`] for leaving unchanged pages out).
     pub fn compile(&mut self) -> CompileOutput {
         self.world.take_requests();
+        self.world.take_read_files();
         let result = typst::compile::<PagedDocument>(&self.world);
         let mut diagnostics: Vec<Diagnostic> =
             result.warnings.iter().map(|d| self.diagnostic(d)).collect();
@@ -189,6 +195,7 @@ impl Engine {
             }
         }
 
+        output.files_read = self.world.take_read_files();
         output.requests = self.world.take_requests();
         // Unknown font families become requests for the font store; their
         // warnings are hidden while the font may still arrive.

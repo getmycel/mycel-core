@@ -53,7 +53,7 @@ pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamK
 pub use template::{TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -101,6 +101,9 @@ pub struct MycelWorld {
     today: Option<Datetime>,
     /// Requests recorded during the current compilation.
     requests: Mutex<Vec<Request>>,
+    /// Project files (other than `/main.typ`) read since the last
+    /// [`MycelWorld::take_read_files`].
+    read: Mutex<HashSet<FileId>>,
 }
 
 impl Default for MycelWorld {
@@ -134,6 +137,7 @@ impl MycelWorld {
             context: HashMap::new(),
             today: None,
             requests: Mutex::new(Vec::new()),
+            read: Mutex::new(HashSet::new()),
         };
 
         #[cfg(feature = "embed-fonts")]
@@ -315,6 +319,28 @@ impl MycelWorld {
         std::mem::take(&mut *lock(&self.requests))
     }
 
+    /// The project files compiles read since the last call, as absolute
+    /// paths (`/assets/photo.png`), sorted; `/main.typ` is left out.
+    ///
+    /// Typst's incremental compilation re-checks every file a cached result
+    /// depends on, so a compile reports all the files it used, not only the
+    /// ones whose results weren't cached.
+    pub fn take_read_files(&self) -> Vec<String> {
+        let mut paths: Vec<String> = std::mem::take(&mut *lock(&self.read))
+            .into_iter()
+            .map(|id| id.vpath().get_with_slash().to_string())
+            .collect();
+        paths.sort_unstable();
+        paths
+    }
+
+    /// Note that a compile read project file `id`.
+    fn record_read(&self, id: FileId) {
+        if id != self.main && matches!(id.root(), VirtualRoot::Project) {
+            lock(&self.read).insert(id);
+        }
+    }
+
     pub(crate) fn request(&self, request: Request) {
         let mut requests = lock(&self.requests);
         if !requests.contains(&request) {
@@ -370,6 +396,7 @@ impl World for MycelWorld {
     }
 
     fn source(&self, id: FileId) -> FileResult<Source> {
+        self.record_read(id);
         match id.root() {
             VirtualRoot::Project => match self.project.get(&id) {
                 Some(ProjectFile::Source(source)) => Ok(source.clone()),
@@ -394,6 +421,7 @@ impl World for MycelWorld {
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
+        self.record_read(id);
         match id.root() {
             VirtualRoot::Project => match self.project.get(&id) {
                 Some(ProjectFile::Binary(bytes)) => Ok(bytes.clone()),

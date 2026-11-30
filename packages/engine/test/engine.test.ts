@@ -210,6 +210,14 @@ describe("WasmEngine", () => {
     expect((await engine.compile()).ok).toBe(false);
   });
 
+  test("reports which project files a compile read", async () => {
+    const engine = engineWithFonts(fakeFetcher());
+    await engine.setFile("/data.txt", new TextEncoder().encode("hi"));
+    await engine.setFile("/unused.txt", new TextEncoder().encode("no"));
+    await engine.setMain('#read("/data.txt")');
+    expect((await engine.compile()).filesRead).toEqual(["/data.txt"]);
+  });
+
   test("exports PDF", async () => {
     const engine = engineWithFonts(fakeFetcher());
     await engine.setMain("PDF from WebAssembly");

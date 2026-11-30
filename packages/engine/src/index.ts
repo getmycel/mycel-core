@@ -41,6 +41,11 @@ export interface CompileOutput {
   pageKeys: string[];
   diagnostics: Diagnostic[];
   requests: Request[];
+  /**
+   * The project files this compile read, as absolute paths
+   * (`/assets/photo.png`), sorted; `/main.typ` is left out.
+   */
+  filesRead: string[];
 }
 
 export type ResourceResponse =
