@@ -18,6 +18,7 @@
 
 mod engine;
 mod inspect;
+mod template;
 mod sdk;
 
 /// Errors returned by [`MycelWorld`] when the host feeds it files or packages.
@@ -49,6 +50,7 @@ pub enum WorldError {
 
 pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, Severity};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
+pub use template::{TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
 
 use std::collections::HashMap;
@@ -250,6 +252,21 @@ impl MycelWorld {
     /// Whether a package is available.
     pub fn has_package(&self, spec: &str) -> bool {
         PackageSpec::from_str(spec).is_ok_and(|s| self.packages.contains_key(&s))
+    }
+
+    /// The paths of a loaded package's files (with a leading slash, e.g.
+    /// `/template/main.typ`), sorted; `None` if the package isn't loaded.
+    pub fn package_paths(&self, spec: &str) -> Option<Vec<String>> {
+        let files = self.packages.get(&PackageSpec::from_str(spec).ok()?)?;
+        let mut paths: Vec<String> = files.keys().cloned().collect();
+        paths.sort();
+        Some(paths)
+    }
+
+    /// A file of a loaded package, by its path with a leading slash.
+    pub fn package_bytes(&self, spec: &str, path: &str) -> Option<&[u8]> {
+        let files = self.packages.get(&PackageSpec::from_str(spec).ok()?)?;
+        files.get(path).map(Bytes::as_slice)
     }
 
     /// Store the response for a resource requested through `@mycel/sdk`.

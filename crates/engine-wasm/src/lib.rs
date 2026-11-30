@@ -129,6 +129,26 @@ impl WasmEngine {
         serde_json::to_string(&found).map_err(js_error)
     }
 
+    /// The starter of the template package `spec`, as the JSON form of
+    /// `TemplateStarter` (`{ entrypoint, source, files, thumbnail, requests }`).
+    /// While `requests` isn't empty, fetch those packages and ask again.
+    ///
+    /// # Errors
+    /// Fails on an invalid spec, a package that isn't a template, or a
+    /// missing entrypoint.
+    #[wasm_bindgen(js_name = templateStarter)]
+    pub fn template_starter(&self, spec: &str) -> Result<String, JsError> {
+        let starter = self.engine.template_starter(spec).map_err(js_error)?;
+        serde_json::to_string(&starter).map_err(js_error)
+    }
+
+    /// A file of a template's starter directory (a path from
+    /// `TemplateStarter.files`), or `undefined`.
+    #[wasm_bindgen(js_name = templateFile)]
+    pub fn template_file(&self, spec: &str, path: &str) -> Option<Vec<u8>> {
+        self.engine.template_file(spec, path)
+    }
+
     /// Export the last successful compilation as PDF.
     ///
     /// # Errors

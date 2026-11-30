@@ -11,6 +11,7 @@ import {
   blockAt,
   blocksToTypst,
   cachedPackages,
+  templateCatalog,
   initEngine,
   typstToBlocks,
 } from "../src/index";
@@ -166,6 +167,21 @@ describe("WasmEngine", () => {
     await expect(engine.packageFunctions("@preview/missing:1.0.0")).rejects.toThrow(/no network/);
   });
 
+  test("reads a template's starter files after fetching it", async () => {
+    const archive = tarGz({
+      "typst.toml":
+        '[package]\nname = "demo"\nversion = "0.1.0"\nentrypoint = "lib.typ"\n\n[template]\npath = "template"\nentrypoint = "main.typ"\n',
+      "lib.typ": "#let conf(body) = body\n",
+      "template/main.typ": '#import "@preview/demo:0.1.0": conf\n#show: conf\nHi\n',
+      "template/refs.bib": "@book{a}",
+    });
+    const engine = engineWithFonts({ ...fakeFetcher(), package: async () => archive });
+    const starter = await engine.templateStarter("@preview/demo:0.1.0");
+    expect(starter.entrypoint).toBe("main.typ");
+    expect(starter.source).toStartWith('#import "@preview/demo:0.1.0"');
+    expect(starter.files.map((f) => [f.path, new TextDecoder().decode(f.data)])).toEqual([["refs.bib", "@book{a}"]]);
+  });
+
   test("exports PDF", () => {
     const engine = engineWithFonts(fakeFetcher());
     engine.setMain("PDF from WebAssembly");
@@ -232,6 +248,31 @@ describe("package cache", () => {
     const cached = cachedPackages(fetcher, broken);
     expect(await cached.package("@preview/demo:0.1.0")).toEqual(archive);
     expect(calls).toEqual(["@preview/demo:0.1.0"]);
+  });
+});
+
+describe("template catalog", () => {
+  const index = [
+    { name: "paper", version: "0.9.0", description: "Old", template: { path: "t", entrypoint: "main.typ" } },
+    { name: "paper", version: "0.10.0", description: "New", template: { path: "t", entrypoint: "main.typ", thumbnail: "t.png" } },
+    { name: "lib-only", version: "1.0.0", description: "Not a template" },
+    { name: "alpha", version: "1.0.0", template: { path: "t", entrypoint: "main.typ" }, keywords: ["cv", 3] },
+  ];
+
+  test("keeps only template packages, newest version, sorted by name", () => {
+    expect(templateCatalog(index).map((t) => t.spec)).toEqual(["@preview/alpha:1.0.0", "@preview/paper:0.10.0"]);
+  });
+
+  test("links a thumbnail only when the template has one", () => {
+    const [alpha, paper] = templateCatalog(index);
+    expect([alpha.thumbnailUrl, paper.thumbnailUrl]).toEqual([
+      null,
+      "https://packages.typst.org/preview/thumbnails/paper-0.10.0-small.webp",
+    ]);
+  });
+
+  test("tolerates missing or malformed fields", () => {
+    expect(templateCatalog(index)[0]).toMatchObject({ description: "", keywords: ["cv"], categories: [] });
   });
 });
 

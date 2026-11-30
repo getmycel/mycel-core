@@ -74,6 +74,80 @@ export interface FunctionInfo {
   params: ParamDoc[];
 }
 
+/** A template's starter files (`MycelEngine.templateStarter`). */
+export interface TemplateStarter {
+  /** The main file, relative to the template directory, e.g. `main.typ`. */
+  entrypoint: string;
+  /** Its Typst source. */
+  source: string;
+  /** The template directory's other files, relative to it. */
+  files: { path: string; data: Uint8Array }[];
+}
+
+/** A template in the gallery (`templateCatalog`). */
+export interface TemplateEntry {
+  name: string;
+  version: string;
+  /** `@preview/name:version`. */
+  spec: string;
+  description: string;
+  keywords: string[];
+  categories: string[];
+  /** A small preview image of the starter, when the package has one. */
+  thumbnailUrl: string | null;
+}
+
+/** Typst Universe's package index (about 2.5 MB of JSON). */
+export const UNIVERSE_INDEX_URL = "https://packages.typst.org/preview/index.json";
+
+/** Compares dotted versions numerically (`0.10.0` > `0.9.2`). */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/**
+ * The templates in a Universe index (`UNIVERSE_INDEX_URL`): the newest
+ * version of every package with a `[template]` section, sorted by name.
+ */
+export function templateCatalog(index: readonly unknown[]): TemplateEntry[] {
+  type Raw = {
+    name?: unknown;
+    version?: unknown;
+    description?: unknown;
+    keywords?: unknown;
+    categories?: unknown;
+    template?: { thumbnail?: unknown } | null;
+  };
+  const latest = new Map<string, Raw & { name: string; version: string }>();
+  for (const item of index as Raw[]) {
+    if (!item?.template || typeof item.name !== "string" || typeof item.version !== "string") continue;
+    const seen = latest.get(item.name);
+    if (!seen || compareVersions(item.version, seen.version) > 0) {
+      latest.set(item.name, item as Raw & { name: string; version: string });
+    }
+  }
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v) => typeof v === "string") : []);
+  return [...latest.values()]
+    .map((p) => ({
+      name: p.name,
+      version: p.version,
+      spec: `@preview/${p.name}:${p.version}`,
+      description: typeof p.description === "string" ? p.description : "",
+      keywords: strings(p.keywords),
+      categories: strings(p.categories),
+      thumbnailUrl: p.template?.thumbnail
+        ? `https://packages.typst.org/preview/thumbnails/${p.name}-${p.version}-small.webp`
+        : null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** Where a click in the preview leads (`MycelEngine.jumpFromClick`). */
 export type Jump =
   /** A byte offset in a source file, e.g. `/doc.typ`. */
@@ -190,6 +264,28 @@ export class MycelEngine {
       await Promise.all(found.requests.map((request) => this.fetch(request)));
     }
     throw new Error(`package ${spec}: requests did not settle after ${maxRounds} rounds`);
+  }
+
+  /**
+   * The starter of the template package `spec`: its entrypoint's source and
+   * the template directory's other files, to copy into the project. Fetches
+   * the package first when it isn't loaded yet.
+   */
+  async templateStarter(spec: string, maxRounds = 10): Promise<TemplateStarter> {
+    for (let round = 0; round < maxRounds; round++) {
+      const found: { entrypoint: string; source: string; files: string[]; requests: Request[] } = JSON.parse(
+        this.inner.templateStarter(spec),
+      );
+      if (found.requests.length === 0) {
+        const files = found.files.flatMap((path) => {
+          const data = this.inner.templateFile(spec, path);
+          return data ? [{ path, data }] : [];
+        });
+        return { entrypoint: found.entrypoint, source: found.source, files };
+      }
+      await Promise.all(found.requests.map((request) => this.fetch(request)));
+    }
+    throw new Error(`template ${spec}: requests did not settle after ${maxRounds} rounds`);
   }
 
   pdf(): Uint8Array {
