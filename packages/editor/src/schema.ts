@@ -257,10 +257,20 @@ const TypstOrderedList = OrderedList.extend({
   },
 });
 
+/** Options of `mycelExtensions`. */
+export interface MycelExtensionsOptions {
+  /**
+   * Include ProseMirror's own undo history (default true). Turn it off with
+   * `Collaboration`, which brings Yjs-based undo instead.
+   */
+  history?: boolean;
+}
+
 /** All extensions making up the Mycel editor schema. */
-export function mycelExtensions(): AnyExtension[] {
+export function mycelExtensions({ history = true }: MycelExtensionsOptions = {}): AnyExtension[] {
   return [
     StarterKit.configure({
+      undoRedo: history ? undefined : false,
       document: false,
       code: false,
       bold: false,

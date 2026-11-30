@@ -4,3 +4,4 @@ export * from "./slash";
 export * from "./function-view";
 export * from "./reveal";
 export * from "./content";
+export * from "./doc-attrs";
