@@ -182,6 +182,15 @@ describe("WasmEngine", () => {
     expect(starter.files.map((f) => [f.path, new TextDecoder().decode(f.data)])).toEqual([["refs.bib", "@book{a}"]]);
   });
 
+  test("forgets a removed project file", () => {
+    const engine = engineWithFonts(fakeFetcher());
+    engine.setFile("/data.txt", new TextEncoder().encode("hi"));
+    engine.setMain('#read("/data.txt")');
+    expect(engine.compile().ok).toBe(true);
+    expect(engine.removeFile("/data.txt")).toBe(true);
+    expect(engine.compile().ok).toBe(false);
+  });
+
   test("exports PDF", () => {
     const engine = engineWithFonts(fakeFetcher());
     engine.setMain("PDF from WebAssembly");

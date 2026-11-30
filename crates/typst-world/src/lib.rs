@@ -171,6 +171,19 @@ impl MycelWorld {
         Ok(())
     }
 
+    /// Remove a project file. Returns whether it existed. `/main.typ` can't
+    /// be removed, only emptied with [`MycelWorld::set_main`].
+    ///
+    /// # Errors
+    /// Fails if `path` is not a valid virtual path.
+    pub fn remove_file(&mut self, path: &str) -> Result<bool, WorldError> {
+        let id = project_id(path)?;
+        if id == self.main {
+            return Ok(false);
+        }
+        Ok(self.project.remove(&id).is_some())
+    }
+
     fn set_source_at(&mut self, id: FileId, text: &str) {
         match self.project.get_mut(&id) {
             // Replacing in place keeps span numbering stable where possible,

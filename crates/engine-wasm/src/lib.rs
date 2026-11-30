@@ -41,6 +41,15 @@ impl WasmEngine {
         self.engine.world.set_file(path, data).map_err(js_error)
     }
 
+    /// Remove a project file; returns whether it existed.
+    ///
+    /// # Errors
+    /// Fails on an invalid path.
+    #[wasm_bindgen(js_name = removeFile)]
+    pub fn remove_file(&mut self, path: &str) -> Result<bool, JsError> {
+        self.engine.world.remove_file(path).map_err(js_error)
+    }
+
     /// Register a font file.
     #[wasm_bindgen(js_name = addFont)]
     pub fn add_font(&mut self, data: Vec<u8>) -> usize {

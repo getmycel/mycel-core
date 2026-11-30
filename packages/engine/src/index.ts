@@ -234,6 +234,11 @@ export class MycelEngine {
     this.inner.setFile(path, data);
   }
 
+  /** Remove a project file; returns whether it existed. */
+  removeFile(path: string): boolean {
+    return this.inner.removeFile(path);
+  }
+
   setContext(name: string, value: unknown): void {
     this.inner.setContext(name, new TextEncoder().encode(JSON.stringify(value)));
   }
