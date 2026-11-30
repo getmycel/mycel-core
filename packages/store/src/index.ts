@@ -9,6 +9,8 @@
 import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 
+import type { AssetStore } from "./assets";
+
 export * from "./assets";
 
 /** Where Yjs documents are kept between sessions. */
@@ -122,6 +124,12 @@ export class Workspace {
     private readonly storage: DocStorage,
     private readonly index: Y.Doc,
     private readonly pages: Y.Map<PageMeta>,
+    /**
+     * Page id → the asset keys its `files` map refers to, kept up to date
+     * while the page is open, so `collectAssets` needn't load every page.
+     * Pages last opened before this existed have no entry yet.
+     */
+    private readonly assetRefs: Y.Map<string[]>,
     private readonly closeIndex: () => Promise<void>,
     private readonly now: () => number,
   ) {}
@@ -130,7 +138,14 @@ export class Workspace {
   static async open(storage: DocStorage, now: () => number = Date.now): Promise<Workspace> {
     const index = new Y.Doc();
     const { close } = await storage.open(INDEX, index);
-    return new Workspace(storage, index, index.getMap<PageMeta>("pages"), close, now);
+    return new Workspace(
+      storage,
+      index,
+      index.getMap<PageMeta>("pages"),
+      index.getMap<string[]>("assetRefs"),
+      close,
+      now,
+    );
   }
 
   /** Every page and folder, most recently updated first. */
@@ -272,7 +287,10 @@ export class Workspace {
   async remove(id: string): Promise<void> {
     const gone = [this.get(id), ...this.descendants(id)].filter((p): p is PageMeta => !!p);
     this.index.transact(() => {
-      for (const p of gone) this.pages.delete(p.id);
+      for (const p of gone) {
+        this.pages.delete(p.id);
+        this.assetRefs.delete(p.id);
+      }
     });
     for (const p of gone) if (p.kind === "page") await this.storage.remove(pageName(p.id));
   }
@@ -281,17 +299,64 @@ export class Workspace {
   async openPage(id: string): Promise<OpenPage> {
     const doc = new Y.Doc();
     const { close } = await this.storage.open(pageName(id), doc);
+    const files = doc.getMap<string>("files");
+    const record = () => this.recordAssets(id, files);
+    record();
+    files.observe(record);
     return {
       id,
       doc,
       fragment: doc.getXmlFragment("default"),
       attrs: doc.getMap("attrs"),
-      files: doc.getMap<string>("files"),
+      files,
       close: async () => {
+        files.unobserve(record);
         await close();
         doc.destroy();
       },
     };
+  }
+
+  /** Note which asset keys page `id`'s files refer to (if it still exists). */
+  private recordAssets(id: string, files: Y.Map<string>) {
+    if (this.pages.get(id)?.kind !== "page") return;
+    const keys = [...new Set(files.values())].sort();
+    const known = this.assetRefs.get(id);
+    if (known && known.length === keys.length && known.every((key, i) => key === keys[i])) return;
+    this.assetRefs.set(id, keys);
+  }
+
+  /**
+   * Every asset key some page's files refer to. Pages without a recorded
+   * entry (last opened before entries existed) are loaded once to make one.
+   */
+  async usedAssets(): Promise<Set<string>> {
+    for (const meta of this.list()) {
+      if (meta.kind !== "page" || this.assetRefs.has(meta.id)) continue;
+      await (await this.openPage(meta.id)).close();
+    }
+    const used = new Set<string>();
+    for (const [id, keys] of this.assetRefs) {
+      if (this.pages.get(id)?.kind === "page") for (const key of keys) used.add(key);
+    }
+    return used;
+  }
+
+  /**
+   * Delete the bytes in `assets` that no page refers to any more, except
+   * `keep` (files stored but not yet put in a page's map). Returns how many
+   * were deleted.
+   */
+  async collectAssets(assets: AssetStore, keep: Iterable<string> = []): Promise<number> {
+    const used = await this.usedAssets();
+    for (const key of keep) used.add(key);
+    let deleted = 0;
+    for (const key of await assets.keys()) {
+      if (used.has(key)) continue;
+      await assets.delete(key);
+      deleted++;
+    }
+    return deleted;
   }
 
   async close(): Promise<void> {

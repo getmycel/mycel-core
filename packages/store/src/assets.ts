@@ -17,6 +17,10 @@ export interface AssetStore {
   /** Keep `bytes`; returns their key (the same bytes always give the same key). */
   put(bytes: Uint8Array<ArrayBuffer>): Promise<string>;
   get(key: string): Promise<Asset | undefined>;
+  /** Forget the bytes under `key` (nothing happens if there are none). */
+  delete(key: string): Promise<void>;
+  /** Every stored key. */
+  keys(): Promise<string[]>;
 }
 
 /** Hex SHA-256 of `bytes`. */
@@ -60,6 +64,14 @@ export function indexedDbAssets(): AssetStore {
       const buffer = (await request(store.get(key))) as ArrayBuffer | undefined;
       return buffer && { bytes: new Uint8Array(buffer) };
     },
+    async delete(key) {
+      const store = (await open()).transaction(ASSET_STORE, "readwrite").objectStore(ASSET_STORE);
+      await request(store.delete(key));
+    },
+    async keys() {
+      const store = (await open()).transaction(ASSET_STORE).objectStore(ASSET_STORE);
+      return (await request(store.getAllKeys())).map(String);
+    },
   };
 }
 
@@ -75,6 +87,12 @@ export function memoryAssets(): AssetStore {
     async get(key) {
       const bytes = stored.get(key);
       return bytes && { bytes: bytes.slice() };
+    },
+    async delete(key) {
+      stored.delete(key);
+    },
+    async keys() {
+      return [...stored.keys()];
     },
   };
 }

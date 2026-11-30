@@ -67,3 +67,63 @@ describe("page files", () => {
     expect(again.files.toJSON()).toEqual({ "assets/a.png": "key" });
   });
 });
+
+describe("asset collection", () => {
+  test("should_delete_bytes_no_page_refers_to", async () => {
+    const ws = await Workspace.open(memoryStorage());
+    const assets = memoryAssets();
+    const kept = await assets.put(bytes(1));
+    const dropped = await assets.put(bytes(2));
+    const page = await ws.openPage(ws.create());
+    page.files.set("assets/a.png", kept);
+    page.files.set("assets/b.png", dropped);
+    page.files.delete("assets/b.png");
+
+    expect(await ws.collectAssets(assets)).toBe(1);
+    expect((await assets.keys()).sort()).toEqual([kept]);
+  });
+
+  test("should_delete_the_bytes_of_a_removed_page", async () => {
+    const ws = await Workspace.open(memoryStorage());
+    const assets = memoryAssets();
+    const shared = await assets.put(bytes(1));
+    const own = await assets.put(bytes(2));
+    const [a, b] = [ws.create(), ws.create()];
+    const pageA = await ws.openPage(a);
+    pageA.files.set("assets/x.png", shared);
+    pageA.files.set("assets/y.png", own);
+    await pageA.close();
+    const pageB = await ws.openPage(b);
+    pageB.files.set("assets/x.png", shared);
+    await pageB.close();
+
+    await ws.remove(a);
+
+    expect(await ws.collectAssets(assets)).toBe(1);
+    expect(await assets.keys()).toEqual([shared]);
+  });
+
+  test("should_keep_bytes_of_pages_not_opened_since_references_were_recorded", async () => {
+    const storage = memoryStorage();
+    const assets = memoryAssets();
+    const key = await assets.put(bytes(1));
+    const ws = await Workspace.open(storage);
+    const id = ws.create();
+    // Written straight to storage, as by a version that didn't record references.
+    const doc = new Y.Doc();
+    const { close } = await storage.open(`mycel-page-${id}`, doc);
+    doc.getMap<string>("files").set("assets/x.png", key);
+    await close();
+
+    expect(await ws.collectAssets(assets)).toBe(0);
+    expect(await assets.keys()).toEqual([key]);
+  });
+
+  test("should_keep_bytes_passed_as_still_in_use", async () => {
+    const ws = await Workspace.open(memoryStorage());
+    const assets = memoryAssets();
+    const pending = await assets.put(bytes(1));
+
+    expect(await ws.collectAssets(assets, [pending])).toBe(0);
+  });
+});
