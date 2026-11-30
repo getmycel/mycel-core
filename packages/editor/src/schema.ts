@@ -17,13 +17,13 @@ import {
   type AnyExtension,
 } from "@tiptap/core";
 import { functionNodeView } from "./function-view";
+import { MycelImage, type ResolveImage } from "./image";
 import { openSelectedSource, sourceNodeView } from "./source-view";
 import Bold from "@tiptap/extension-bold";
 import Code from "@tiptap/extension-code";
 import Heading from "@tiptap/extension-heading";
 import Italic from "@tiptap/extension-italic";
 import Document from "@tiptap/extension-document";
-import Image from "@tiptap/extension-image";
 import { OrderedList, TaskItem, TaskList } from "@tiptap/extension-list";
 import StarterKit from "@tiptap/starter-kit";
 
@@ -268,10 +268,12 @@ export interface MycelExtensionsOptions {
    * `Collaboration`, which brings Yjs-based undo instead.
    */
   history?: boolean;
+  /** Shows images stored with the document (`assets/x.png`); see `MycelImage`. */
+  resolveImage?: ResolveImage;
 }
 
 /** All extensions making up the Mycel editor schema. */
-export function mycelExtensions({ history = true }: MycelExtensionsOptions = {}): AnyExtension[] {
+export function mycelExtensions({ history = true, resolveImage }: MycelExtensionsOptions = {}): AnyExtension[] {
   return [
     StarterKit.configure({
       undoRedo: history ? undefined : false,
@@ -293,11 +295,7 @@ export function mycelExtensions({ history = true }: MycelExtensionsOptions = {})
     Code.extend({ excludes: "" }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Image.configure({ inline: false }).extend({
-      addAttributes() {
-        return { ...this.parent?.(), width: { default: null } };
-      },
-    }),
+    MycelImage.configure({ resolve: resolveImage }),
     MathBlock,
     MathInline,
     RawTypst,
