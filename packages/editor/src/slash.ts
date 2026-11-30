@@ -50,6 +50,65 @@ function functionItem(name: string, hasBody: boolean): SlashItem {
   };
 }
 
+/** A function a package exports, as `@mycel/engine`'s `packageFunctions` lists it. */
+export interface PackageFunction {
+  name: string;
+  docs: string | null;
+  params: readonly { kind: "positional" | "named" | "variadic" }[];
+}
+
+/** The document's template header (`template` doc attribute). */
+export interface TemplateAttr {
+  package: string;
+  /** Imported names; `["*"]` imports everything. */
+  items: string[];
+  name: string;
+  args: { name?: string | null; value: string }[];
+}
+
+/**
+ * `template` with `name` added to its imports, or `undefined` when it is
+ * imported already (by name or by a `*` import).
+ */
+export function templateWithImport(template: TemplateAttr, name: string): TemplateAttr | undefined {
+  if (template.items.includes("*") || template.items.includes(name)) return undefined;
+  // No items means the header imports just the template function.
+  const items = template.items.length ? template.items : [template.name];
+  if (items.includes(name)) return undefined;
+  return { ...template, items: [...items, name] };
+}
+
+/**
+ * A slash item inserting a call to a template function, e.g. `#theorem[...]`.
+ * It also adds the function to the template's import list, so the call
+ * compiles. Functions taking positional arguments get a content body.
+ */
+export function templateFunctionItem(fn: PackageFunction): SlashItem {
+  const hasBody = fn.params.some((p) => p.kind !== "named");
+  const summary = fn.docs?.split("\n")[0] ?? "";
+  return {
+    ...functionItem(fn.name, hasBody),
+    hint: "template",
+    keywords: `function template ${summary.slice(0, 80)}`,
+    run: (e) =>
+      e
+        .chain()
+        .focus()
+        .command(({ tr, state }) => {
+          const template = state.doc.attrs.template as TemplateAttr | null;
+          const updated = template && templateWithImport(template, fn.name);
+          if (updated) tr.setDocAttribute("template", updated);
+          return true;
+        })
+        .insertContent({
+          type: "functionBlock",
+          attrs: { name: fn.name, hasBody },
+          content: hasBody ? [{ type: "paragraph" }] : [],
+        })
+        .run(),
+  };
+}
+
 /** Functions already called in the document (e.g. a template's `#slide`), offered for reuse. */
 function usedFunctionItems(state: EditorState, limit = 20): SlashItem[] {
   const seen = new Map<string, boolean>();
@@ -115,13 +174,15 @@ export interface SlashMenuOptions {
   onChange: (state: SlashMenuState | undefined) => void;
   /** DOM id of the host's listbox (for `aria-controls`); items get `${listboxId}-${index}`. */
   listboxId: string;
+  /** More items, e.g. the template's functions (`templateFunctionItem`), listed after the built-in blocks. */
+  extraItems: () => readonly SlashItem[];
 }
 
 /** The slash menu as a Tiptap extension. Add it next to `mycelExtensions()`. */
 export const SlashMenu = Extension.create<SlashMenuOptions>({
   name: "mycelSlashMenu",
   addOptions() {
-    return { onChange: () => {}, listboxId: "slash-menu" };
+    return { onChange: () => {}, listboxId: "slash-menu", extraItems: () => [] };
   },
   addProseMirrorPlugins() {
     const { editor, options } = this;
@@ -137,7 +198,10 @@ export const SlashMenu = Extension.create<SlashMenuOptions>({
             if (!found || !editor.isEditable) return {};
             if (meta?.dismiss || prev.dismissed === found.text) return { dismissed: found.text };
             const query = found.text.slice(1);
-            const items = filterSlashItems(query, [...SLASH_ITEMS, functionItem("", true), ...usedFunctionItems(state)]);
+            const extra = options.extraItems();
+            const ids = new Set(extra.map((item) => item.id));
+            const used = usedFunctionItems(state).filter((item) => !ids.has(item.id));
+            const items = filterSlashItems(query, [...SLASH_ITEMS, ...extra, functionItem("", true), ...used]);
             if (!items.length) return {};
             const before = prev.open?.query === query ? prev.open.active : 0;
             const active = (before + (meta?.move ?? 0) + items.length) % items.length;
