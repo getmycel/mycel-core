@@ -68,10 +68,14 @@ const BlockAttributes = Extension.create({
   },
 });
 
-/** The document root; `template` holds the Typst template header. */
+/**
+ * The document root. `template` holds the Typst template header;
+ * `defaultTemplateArgs` the options of Mycel's default template, used while
+ * there is no template (`[{ name, value }]`, values as Typst code).
+ */
 const MycelDocument = Document.extend({
   addAttributes() {
-    return { template: { default: null } };
+    return { template: { default: null }, defaultTemplateArgs: { default: null } };
   },
 });
 

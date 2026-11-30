@@ -1,5 +1,6 @@
 /**
- * Keeps document attributes (the `template` header) in a Yjs map. The
+ * Keeps document attributes (the `template` header and the default
+ * template's options) in a Yjs map. The
  * ProseMirror ↔ Yjs binding syncs only the document's content, so without
  * this the template would be lost on reload and, later, between devices.
  */
@@ -31,7 +32,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 export const DocAttrsSync = Extension.create<DocAttrsSyncOptions>({
   name: "mycelDocAttrsSync",
   addOptions() {
-    return { map: null, keys: ["template"] };
+    return { map: null, keys: ["template", "defaultTemplateArgs"] };
   },
   addProseMirrorPlugins() {
     const { map, keys } = this.options;
