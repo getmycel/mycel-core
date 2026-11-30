@@ -211,49 +211,128 @@ export function universeUrl(spec: string): string {
   return `https://packages.typst.org/${namespace}/${name}-${version}.tar.gz`;
 }
 
-/** The engine plus the request/resolve loop. */
+/**
+ * The Typst engine itself, behind an async interface so it can run as
+ * WebAssembly (`wasmCore`, in a worker) or natively (the Tauri desktop app
+ * implements it with commands). Values cross as plain data; `MycelEngine`
+ * adds the fetch loop on top.
+ */
+export interface EngineCore {
+  /** Where the engine runs: WebAssembly in this JS runtime, or natively in the app. */
+  readonly kind: "wasm" | "native";
+  /** Whether the default fonts are built in (native); otherwise add them with `addFont`. */
+  readonly embedsFonts: boolean;
+  setMain(source: string): Promise<void>;
+  setFile(path: string, data: Uint8Array): Promise<void>;
+  /** Returns whether the file existed. */
+  removeFile(path: string): Promise<boolean>;
+  /** Returns how many font faces were added. */
+  addFont(data: Uint8Array): Promise<number>;
+  addPackageArchive(spec: string, archive: Uint8Array): Promise<void>;
+  resolveResource(kind: string, key: string, response: ResourceResponse): Promise<void>;
+  setContext(name: string, data: Uint8Array): Promise<void>;
+  setToday(year: number, month: number, day: number): Promise<void>;
+  compile(): Promise<CompileOutput>;
+  jumpFromClick(page: number, x: number, y: number): Promise<Jump | null>;
+  packageFunctions(spec: string): Promise<{ functions: FunctionInfo[]; requests: Request[] }>;
+  templateStarter(
+    spec: string,
+  ): Promise<{ entrypoint: string; source: string; files: string[]; requests: Request[] }>;
+  templateFile(spec: string, path: string): Promise<Uint8Array | undefined>;
+  pdf(): Promise<Uint8Array>;
+  blocksToTypst(doc: BlockDoc): Promise<Serialized>;
+  typstToBlocks(source: string): Promise<BlockDoc>;
+}
+
+/** The WebAssembly engine as an `EngineCore`. Call `initEngine` first. */
+export function wasmCore(): EngineCore {
+  const inner = new WasmEngine();
+  return {
+    kind: "wasm",
+    embedsFonts: false,
+    setMain: async (source) => inner.setMain(source),
+    setFile: async (path, data) => inner.setFile(path, data),
+    removeFile: async (path) => inner.removeFile(path),
+    addFont: async (data) => inner.addFont(data),
+    addPackageArchive: async (spec, archive) => void inner.addPackageArchive(spec, archive),
+    async resolveResource(kind, key, response) {
+      if (response.status === "ok") {
+        inner.resolveResourceBytes(kind, key, response.code, response.contentType, response.body);
+      } else {
+        inner.resolveResource(kind, key, JSON.stringify(response));
+      }
+    },
+    setContext: async (name, data) => inner.setContext(name, data),
+    setToday: async (year, month, day) => inner.setToday(year, month, day),
+    compile: async () => JSON.parse(inner.compile()),
+    jumpFromClick: async (page, x, y) => JSON.parse(inner.jumpFromClick(page, x, y)),
+    packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
+    templateStarter: async (spec) => JSON.parse(inner.templateStarter(spec)),
+    templateFile: async (spec, path) => inner.templateFile(spec, path),
+    pdf: async () => inner.pdf(),
+    blocksToTypst: async (doc) => blocksToTypst(doc),
+    typstToBlocks: async (source) => typstToBlocks(source),
+  };
+}
+
+/** An engine core plus the request/resolve loop. */
 export class MycelEngine {
-  readonly inner = new WasmEngine();
   /** Requests being fetched, so repeated compiles don't fetch twice. */
   private inFlight = new Map<string, Promise<void>>();
+  private today: Promise<void>;
 
-  constructor(private readonly fetcher: Fetcher) {
+  /** With no `core`, the WebAssembly engine (call `initEngine` first). */
+  constructor(
+    private readonly fetcher: Fetcher,
+    readonly core: EngineCore = wasmCore(),
+  ) {
     const now = new Date();
-    this.inner.setToday(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    this.today = core.setToday(now.getFullYear(), now.getMonth() + 1, now.getDate());
   }
 
-  setMain(source: string): void {
-    this.inner.setMain(source);
+  setMain(source: string): Promise<void> {
+    return this.core.setMain(source);
   }
 
-  addFont(data: Uint8Array): number {
-    return this.inner.addFont(data);
+  addFont(data: Uint8Array): Promise<number> {
+    return this.core.addFont(data);
   }
 
-  setFile(path: string, data: Uint8Array): void {
-    this.inner.setFile(path, data);
+  setFile(path: string, data: Uint8Array): Promise<void> {
+    return this.core.setFile(path, data);
   }
 
   /** Remove a project file; returns whether it existed. */
-  removeFile(path: string): boolean {
-    return this.inner.removeFile(path);
+  removeFile(path: string): Promise<boolean> {
+    return this.core.removeFile(path);
   }
 
-  setContext(name: string, value: unknown): void {
-    this.inner.setContext(name, new TextEncoder().encode(JSON.stringify(value)));
+  setContext(name: string, value: unknown): Promise<void> {
+    return this.core.setContext(name, new TextEncoder().encode(JSON.stringify(value)));
   }
 
-  /** One synchronous compile. */
-  compile(): CompileOutput {
-    return JSON.parse(this.inner.compile());
+  /** One compile. */
+  async compile(): Promise<CompileOutput> {
+    await this.today;
+    return this.core.compile();
   }
 
   /**
    * What a click at `x`/`y` (points, the SVG's `viewBox` units) on the
    * zero-based `page` of the last successful compile shows, or `null`.
    */
-  jumpFromClick(page: number, x: number, y: number): Jump | null {
-    return JSON.parse(this.inner.jumpFromClick(page, x, y));
+  jumpFromClick(page: number, x: number, y: number): Promise<Jump | null> {
+    return this.core.jumpFromClick(page, x, y);
+  }
+
+  /** Serialize a block document to Typst (with block spans). */
+  blocksToTypst(doc: BlockDoc): Promise<Serialized> {
+    return this.core.blocksToTypst(doc);
+  }
+
+  /** Import Typst source as a block document. */
+  typstToBlocks(source: string): Promise<BlockDoc> {
+    return this.core.typstToBlocks(source);
   }
 
   /**
@@ -262,9 +341,7 @@ export class MycelEngine {
    */
   async packageFunctions(spec: string, maxRounds = 10): Promise<FunctionInfo[]> {
     for (let round = 0; round < maxRounds; round++) {
-      const found: { functions: FunctionInfo[]; requests: Request[] } = JSON.parse(
-        this.inner.packageFunctions(spec),
-      );
+      const found = await this.core.packageFunctions(spec);
       if (found.requests.length === 0) return found.functions;
       await Promise.all(found.requests.map((request) => this.fetch(request)));
     }
@@ -278,23 +355,24 @@ export class MycelEngine {
    */
   async templateStarter(spec: string, maxRounds = 10): Promise<TemplateStarter> {
     for (let round = 0; round < maxRounds; round++) {
-      const found: { entrypoint: string; source: string; files: string[]; requests: Request[] } = JSON.parse(
-        this.inner.templateStarter(spec),
-      );
+      const found = await this.core.templateStarter(spec);
       if (found.requests.length === 0) {
-        const files = found.files.flatMap((path) => {
-          const data = this.inner.templateFile(spec, path);
-          return data ? [{ path, data }] : [];
-        });
-        return { entrypoint: found.entrypoint, source: found.source, files };
+        const files = await Promise.all(
+          found.files.map(async (path) => ({ path, data: await this.core.templateFile(spec, path) })),
+        );
+        return {
+          entrypoint: found.entrypoint,
+          source: found.source,
+          files: files.flatMap((f) => (f.data ? [{ path: f.path, data: f.data }] : [])),
+        };
       }
       await Promise.all(found.requests.map((request) => this.fetch(request)));
     }
     throw new Error(`template ${spec}: requests did not settle after ${maxRounds} rounds`);
   }
 
-  pdf(): Uint8Array {
-    return this.inner.pdf();
+  pdf(): Promise<Uint8Array> {
+    return this.core.pdf();
   }
 
   /**
@@ -306,11 +384,11 @@ export class MycelEngine {
     onPass?: (output: CompileOutput) => void,
     maxPasses = 10,
   ): Promise<CompileOutput> {
-    let output = this.compile();
+    let output = await this.compile();
     onPass?.(output);
     for (let pass = 1; pass < maxPasses && output.requests.length > 0; pass++) {
       await Promise.all(output.requests.map((request) => this.fetch(request)));
-      output = this.compile();
+      output = await this.compile();
       onPass?.(output);
     }
     return output;
@@ -328,8 +406,7 @@ export class MycelEngine {
 
   private async resolve(request: Request): Promise<void> {
     if (request.type === "package") {
-      const archive = await this.fetcher.package(request.spec);
-      this.inner.addPackageArchive(request.spec, archive);
+      await this.core.addPackageArchive(request.spec, await this.fetcher.package(request.spec));
       return;
     }
     let response: ResourceResponse;
@@ -338,17 +415,7 @@ export class MycelEngine {
     } catch (error) {
       response = { status: "error", message: String(error) };
     }
-    if (response.status === "ok") {
-      this.inner.resolveResourceBytes(
-        request.kind,
-        request.key,
-        response.code,
-        response.contentType,
-        response.body,
-      );
-    } else {
-      this.inner.resolveResource(request.kind, request.key, JSON.stringify(response));
-    }
+    await this.core.resolveResource(request.kind, request.key, response);
   }
 }
 

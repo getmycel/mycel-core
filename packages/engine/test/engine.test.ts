@@ -41,8 +41,10 @@ function fakeFetcher(): Fetcher & { calls: string[] } {
 
 function engineWithFonts(fetcher: Fetcher): MycelEngine {
   const engine = new MycelEngine(fetcher);
+  // The WebAssembly core runs each call synchronously, so the fonts are in
+  // before the first compile without awaiting.
   for (const font of readdirSync(fontsDir)) {
-    engine.addFont(readFileSync(join(fontsDir, font)));
+    void engine.addFont(readFileSync(join(fontsDir, font)));
   }
   return engine;
 }
@@ -84,10 +86,10 @@ beforeAll(async () => {
 });
 
 describe("WasmEngine", () => {
-  test("compiles a document to SVG pages", () => {
+  test("compiles a document to SVG pages", async () => {
     const engine = engineWithFonts(fakeFetcher());
-    engine.setMain("= Hello\nThis is *Mycel* in WebAssembly.");
-    const out = engine.compile();
+    await engine.setMain("= Hello\nThis is *Mycel* in WebAssembly.");
+    const out = (await engine.compile());
     expect(out.ok).toBe(true);
     expect(out.pages).toHaveLength(1);
     expect(out.pages[0]).toStartWith("<svg");
@@ -96,7 +98,7 @@ describe("WasmEngine", () => {
   test("resolves @mycel/sdk requests and recompiles", async () => {
     const fetcher = fakeFetcher();
     const engine = engineWithFonts(fetcher);
-    engine.setMain(`#import "@mycel/sdk:0.1.0": request
+    await engine.setMain(`#import "@mycel/sdk:0.1.0": request
 #let r = request("https://api.example.com/repo")
 #if r.status != "loading" { assert.eq(r.json.stars, 42) }`);
     const passes: boolean[] = [];
@@ -107,32 +109,32 @@ describe("WasmEngine", () => {
     expect(fetcher.calls).toEqual(["http https://api.example.com/repo"]);
   });
 
-  test("reports diagnostics with byte ranges", () => {
+  test("reports diagnostics with byte ranges", async () => {
     const engine = engineWithFonts(fakeFetcher());
-    engine.setMain("Hello #unknown-function()");
-    const out = engine.compile();
+    await engine.setMain("Hello #unknown-function()");
+    const out = (await engine.compile());
     expect(out.ok).toBe(false);
     expect(out.diagnostics[0]).toMatchObject({ severity: "error", file: "/main.typ" });
     expect(out.diagnostics[0].range).toEqual([7, 23]);
   });
 
-  test("maps a click on a page back to the source block", () => {
+  test("maps a click on a page back to the source block", async () => {
     const engine = engineWithFonts(fakeFetcher());
     const doc = typstToBlocks("First paragraph.\n\n- one\n- two\n");
     const { source, spans } = blocksToTypst(doc);
-    engine.setFile("/doc.typ", new TextEncoder().encode(source));
-    engine.setMain('#set page(width: 200pt, height: 80pt, margin: 0pt)\n#include "/doc.typ"');
-    expect(engine.compile().ok).toBe(true);
-    const jump = engine.jumpFromClick(0, 3, 6);
+    await engine.setFile("/doc.typ", new TextEncoder().encode(source));
+    await engine.setMain('#set page(width: 200pt, height: 80pt, margin: 0pt)\n#include "/doc.typ"');
+    expect((await engine.compile()).ok).toBe(true);
+    const jump = await engine.jumpFromClick(0, 3, 6);
     expect(jump).toMatchObject({ type: "file", file: "/doc.typ" });
     expect(jump?.type === "file" && blockAt(spans, jump.offset)?.path).toEqual([0]);
   });
 
-  test("reports no jump for empty space", () => {
+  test("reports no jump for empty space", async () => {
     const engine = engineWithFonts(fakeFetcher());
-    engine.setMain("#set page(width: 200pt, height: 80pt, margin: 0pt)\nHi");
-    expect(engine.compile().ok).toBe(true);
-    expect(engine.jumpFromClick(0, 190, 70)).toBeNull();
+    await engine.setMain("#set page(width: 200pt, height: 80pt, margin: 0pt)\nHi");
+    expect((await engine.compile()).ok).toBe(true);
+    expect(await engine.jumpFromClick(0, 190, 70)).toBeNull();
   });
 
   test("lists a package's functions after fetching it", async () => {
@@ -182,20 +184,20 @@ describe("WasmEngine", () => {
     expect(starter.files.map((f) => [f.path, new TextDecoder().decode(f.data)])).toEqual([["refs.bib", "@book{a}"]]);
   });
 
-  test("forgets a removed project file", () => {
+  test("forgets a removed project file", async () => {
     const engine = engineWithFonts(fakeFetcher());
-    engine.setFile("/data.txt", new TextEncoder().encode("hi"));
-    engine.setMain('#read("/data.txt")');
-    expect(engine.compile().ok).toBe(true);
-    expect(engine.removeFile("/data.txt")).toBe(true);
-    expect(engine.compile().ok).toBe(false);
+    await engine.setFile("/data.txt", new TextEncoder().encode("hi"));
+    await engine.setMain('#read("/data.txt")');
+    expect((await engine.compile()).ok).toBe(true);
+    expect(await engine.removeFile("/data.txt")).toBe(true);
+    expect((await engine.compile()).ok).toBe(false);
   });
 
-  test("exports PDF", () => {
+  test("exports PDF", async () => {
     const engine = engineWithFonts(fakeFetcher());
-    engine.setMain("PDF from WebAssembly");
-    expect(engine.compile().ok).toBe(true);
-    expect(new TextDecoder().decode(engine.pdf().slice(0, 4))).toBe("%PDF");
+    await engine.setMain("PDF from WebAssembly");
+    expect((await engine.compile()).ok).toBe(true);
+    expect(new TextDecoder().decode((await engine.pdf()).slice(0, 4))).toBe("%PDF");
   });
 });
 
@@ -268,11 +270,11 @@ describe("template catalog", () => {
     { name: "alpha", version: "1.0.0", template: { path: "t", entrypoint: "main.typ" }, keywords: ["cv", 3] },
   ];
 
-  test("keeps only template packages, newest version, sorted by name", () => {
+  test("keeps only template packages, newest version, sorted by name", async () => {
     expect(templateCatalog(index).map((t) => t.spec)).toEqual(["@preview/alpha:1.0.0", "@preview/paper:0.10.0"]);
   });
 
-  test("links a thumbnail only when the template has one", () => {
+  test("links a thumbnail only when the template has one", async () => {
     const [alpha, paper] = templateCatalog(index);
     expect([alpha.thumbnailUrl, paper.thumbnailUrl]).toEqual([
       null,
@@ -280,13 +282,13 @@ describe("template catalog", () => {
     ]);
   });
 
-  test("tolerates missing or malformed fields", () => {
+  test("tolerates missing or malformed fields", async () => {
     expect(templateCatalog(index)[0]).toMatchObject({ description: "", keywords: ["cv"], categories: [] });
   });
 });
 
 describe("block conversion", () => {
-  test("typst → blocks → typst", () => {
+  test("typst → blocks → typst", async () => {
     const source = "= Title\n\nSome *bold* text.\n\n- [ ] task\n";
     const doc = typstToBlocks(source);
     expect(doc.type).toBe("doc");
@@ -295,7 +297,7 @@ describe("block conversion", () => {
     expect(spans.length).toBeGreaterThan(0);
   });
 
-  test("blockAt picks the innermost block containing an offset", () => {
+  test("blockAt picks the innermost block containing an offset", async () => {
     const spans = [
       { path: [0, 0], id: null, start: 2, end: 6 },
       { path: [0, 1], id: null, start: 7, end: 12 },
@@ -306,7 +308,7 @@ describe("block conversion", () => {
     expect(blockAt(spans, 12)).toBeUndefined();
   });
 
-  test("invalid documents throw", () => {
+  test("invalid documents throw", async () => {
     expect(() => blocksToTypst({ type: "doc", content: [{ type: "nope" }] })).toThrow(/unknown node type/);
   });
 });
