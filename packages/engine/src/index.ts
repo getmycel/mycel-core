@@ -25,7 +25,9 @@ export interface Diagnostic {
 
 export type Request =
   | { type: "package"; spec: string }
-  | { type: "resource"; kind: string; key: string; descriptor: Record<string, unknown> };
+  | { type: "resource"; kind: string; key: string; descriptor: Record<string, unknown> }
+  /** A font family the document names but the engine lacks (lowercase, e.g. `tex gyre termes`). */
+  | { type: "font"; family: string };
 
 export interface CompileOutput {
   /** Whether a document was produced; if not, keep showing the previous one. */
@@ -180,6 +182,11 @@ export interface Fetcher {
   package(spec: string): Promise<Uint8Array>;
   /** An `@mycel/sdk` resource, e.g. kind `http` with `{ url, method, headers }`. */
   resource(kind: string, descriptor: Record<string, unknown>): Promise<ResourceResponse>;
+  /**
+   * The font files of a family, from the font store; empty when the store
+   * doesn't have it. Without this, missing fonts stay missing.
+   */
+  font?(family: string): Promise<Uint8Array[]>;
 }
 
 let ready: Promise<unknown> | undefined;
@@ -395,7 +402,12 @@ export class MycelEngine {
   }
 
   private fetch(request: Request): Promise<void> {
-    const id = request.type === "package" ? `p:${request.spec}` : `r:${request.kind}:${request.key}`;
+    const id =
+      request.type === "package"
+        ? `p:${request.spec}`
+        : request.type === "font"
+          ? `f:${request.family}`
+          : `r:${request.kind}:${request.key}`;
     let pending = this.inFlight.get(id);
     if (!pending) {
       pending = this.resolve(request).finally(() => this.inFlight.delete(id));
@@ -407,6 +419,12 @@ export class MycelEngine {
   private async resolve(request: Request): Promise<void> {
     if (request.type === "package") {
       await this.core.addPackageArchive(request.spec, await this.fetcher.package(request.spec));
+      return;
+    }
+    if (request.type === "font") {
+      // A store without the family (or a failing one) leaves the warning.
+      const files = await this.fetcher.font?.(request.family).catch(() => []);
+      for (const data of files ?? []) await this.core.addFont(data);
       return;
     }
     let response: ResourceResponse;
@@ -440,6 +458,7 @@ export function cachedPackages(
 ): Fetcher {
   if (!storage) return inner;
   return {
+    ...inner,
     async package(spec) {
       if (!spec.startsWith("@preview/")) return inner.package(spec);
       const key = universeUrl(spec);
@@ -454,6 +473,36 @@ export function cachedPackages(
       return archive;
     },
     resource: (kind, descriptor) => inner.resource(kind, descriptor),
+  };
+}
+
+/**
+ * Add a self-hosted font store to a fetcher: `base` serves `index.json`
+ * (`{ "<lowercase family>": ["file.otf", ...] }`) and the files next to it.
+ * The app serves one at `/fonts/store/` (`bun run fonts`); later the Mycel
+ * server will.
+ */
+export function withFontStore(inner: Fetcher, base: string): Fetcher {
+  const root = base.endsWith("/") ? base : `${base}/`;
+  type Index = Record<string, string[]>;
+  let index: Promise<Index> | undefined;
+  // No store (or no index) means no extra fonts, not an error.
+  const load = (): Promise<Index> =>
+    (index ??= fetch(`${root}index.json`)
+      .then((r): Promise<Index> | Index => (r.ok ? r.json() : {}))
+      .catch((): Index => ({})));
+  return {
+    ...inner,
+    async font(family) {
+      const files = (await load())[family.toLowerCase()] ?? [];
+      return Promise.all(
+        files.map(async (file) => {
+          const response = await fetch(`${root}${encodeURIComponent(file)}`);
+          if (!response.ok) throw new Error(`font ${file}: HTTP ${response.status}`);
+          return new Uint8Array(await response.arrayBuffer());
+        }),
+      );
+    },
   };
 }
 

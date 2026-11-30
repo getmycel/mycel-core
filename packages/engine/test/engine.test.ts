@@ -12,6 +12,7 @@ import {
   blocksToTypst,
   cachedPackages,
   templateCatalog,
+  withFontStore,
   initEngine,
   typstToBlocks,
 } from "../src/index";
@@ -259,6 +260,45 @@ describe("package cache", () => {
     const cached = cachedPackages(fetcher, broken);
     expect(await cached.package("@preview/demo:0.1.0")).toEqual(archive);
     expect(calls).toEqual(["@preview/demo:0.1.0"]);
+  });
+});
+
+describe("font store", () => {
+  const fontFile = (name: string) => readFileSync(join(fontsDir, name));
+  const realFetch = globalThis.fetch;
+  /** Serves a store with Libertinus Serif under "my serif" from the test fonts. */
+  function serveStore() {
+    const requested: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      requested.push(String(url));
+      if (String(url).endsWith("index.json")) {
+        return new Response(JSON.stringify({ "my serif": ["LibertinusSerif-Regular.otf"] }));
+      }
+      return new Response(fontFile("LibertinusSerif-Regular.otf"));
+    }) as typeof fetch;
+    return requested;
+  }
+
+  test("fetches a known family's files and nothing for unknown ones", async () => {
+    const requested = serveStore();
+    try {
+      const store = withFontStore(fakeFetcher(), "/store");
+      expect((await store.font?.("My Serif"))?.length).toBe(1);
+      expect(await store.font?.("unknown")).toEqual([]);
+      expect(requested).toEqual(["/store/index.json", "/store/LibertinusSerif-Regular.otf"]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test("a font request ends the loop whether or not the store has the family", async () => {
+    // The engine without fonts asks for the family; an empty store settles it.
+    const engine = new MycelEngine({ ...fakeFetcher(), font: async () => [] });
+    await engine.setMain('#set text(font: "TeX Gyre Pagella")\nHi');
+    const passes: number[] = [];
+    const out = await engine.compileSettled((o) => passes.push(o.requests.length));
+    expect(passes).toEqual([1, 0]);
+    expect(out.diagnostics.some((d) => d.message === "unknown font family: tex gyre pagella")).toBe(true);
   });
 });
 

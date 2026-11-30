@@ -149,6 +149,9 @@ fn render(
                     &key,
                     ResourceResponse::Error { message: "offline".into() },
                 ),
+                // Both renders of a template miss the same fonts, so the
+                // comparison stays fair without a font store.
+                Request::Font { .. } => {}
             }
         }
     }

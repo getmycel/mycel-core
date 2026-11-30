@@ -49,6 +49,13 @@ pub enum Request {
         /// The decoded request descriptor, e.g. `{"url": ..., "method": "GET"}`.
         descriptor: Value,
     },
+    /// A font family the document names but the world lacks: fetch its files
+    /// from the font store and add them with `add_font`. Each family is asked
+    /// for once per [`crate::Engine`], so a store without it ends the loop.
+    Font {
+        /// The family as Typst normalizes it (lowercase), e.g. `tex gyre termes`.
+        family: String,
+    },
 }
 
 /// The host's answer to a [`Request::Resource`].

@@ -2,6 +2,7 @@
 //! server) and WebAssembly builds.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
 
 use typst::WorldExt;
@@ -95,12 +96,17 @@ pub enum Jump {
     },
 }
 
+/// The start of Typst's warning for a font family no font provides.
+const UNKNOWN_FONT: &str = "unknown font family: ";
+
 /// Owns a world and the last successfully compiled document.
 #[derive(Default)]
 pub struct Engine {
     /// The world being compiled; mutate it to feed files and resources.
     pub world: MycelWorld,
     document: Option<PagedDocument>,
+    /// Font families already requested, so a missing one is asked for once.
+    requested_fonts: HashSet<String>,
 }
 
 impl Engine {
@@ -130,6 +136,18 @@ impl Engine {
         }
 
         output.requests = self.world.take_requests();
+        // Unknown font families become requests for the font store; their
+        // warnings are hidden while the font may still arrive.
+        let mut fetching = HashSet::new();
+        for d in &diagnostics {
+            if let Some(family) = d.message.strip_prefix(UNKNOWN_FONT)
+                && self.requested_fonts.insert(family.to_owned())
+            {
+                output.requests.push(Request::Font { family: family.to_owned() });
+                fetching.insert(family.to_owned());
+            }
+        }
+        diagnostics.retain(|d| d.message.strip_prefix(UNKNOWN_FONT).is_none_or(|f| !fetching.contains(f)));
         // Errors caused only by a package that is still downloading are
         // expected and will disappear after the next compile; hide them.
         if output.requests.iter().any(|r| matches!(r, Request::Package { .. })) {

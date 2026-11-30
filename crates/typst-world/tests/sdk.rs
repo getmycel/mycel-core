@@ -22,7 +22,7 @@ fn resource_request(requests: &[Request]) -> (String, String, serde_json::Value)
             Request::Resource { kind, key, descriptor } => {
                 Some((kind.clone(), key.clone(), descriptor.clone()))
             }
-            Request::Package { .. } => None,
+            Request::Package { .. } | Request::Font { .. } => None,
         })
         .expect("a resource request")
 }

@@ -77,6 +77,8 @@ fn fetch(engine: &mut Engine, request: Request) -> Result<()> {
             };
             engine.world.resolve_resource(&kind, &key, response);
         }
+        // The example has no font store; the family stays missing (a warning).
+        Request::Font { family } => eprintln!("  no font store for {family}"),
     }
     Ok(())
 }
