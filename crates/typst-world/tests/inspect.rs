@@ -1,0 +1,146 @@
+//! Package introspection: exported functions, parameters and docs.
+#![expect(clippy::expect_used, reason = "test helpers fail loudly by design")]
+
+use mycel_world::{Engine, FunctionInfo, InspectError, ParamKind, Request};
+use typst::syntax::package::PackageSpec;
+use typst::syntax::{FileId, RootedPath, VirtualPath, VirtualRoot};
+
+const SPEC: &str = "@preview/demo:0.1.0";
+
+const MANIFEST: &str = r#"[package]
+name = "demo"
+version = "0.1.0"
+entrypoint = "lib.typ"
+"#;
+
+const LIB: &str = r#"#import "parts.typ": theorem as thm
+
+/// A demo template.
+///
+/// It sets the language.
+#let conf(title: [Paper *Title*], lang: "en", ..rest, body) = {
+  set text(lang: lang)
+  body
+}
+
+#let accent = blue
+"#;
+
+const PARTS: &str = r"/// A theorem box.
+#let theorem(name: none, body) = block(body)
+";
+
+fn engine_with_demo() -> Engine {
+    let mut engine = Engine::new();
+    for (path, text) in [("typst.toml", MANIFEST), ("lib.typ", LIB), ("parts.typ", PARTS)] {
+        engine
+            .world
+            .add_package_file(SPEC, path, text.as_bytes().to_vec())
+            .expect("valid package file");
+    }
+    engine
+}
+
+fn function(engine: &Engine, name: &str) -> FunctionInfo {
+    engine
+        .package_functions(SPEC)
+        .expect("inspectable")
+        .functions
+        .into_iter()
+        .find(|f| f.name == name)
+        .expect("function exported")
+}
+
+#[test]
+fn package_functions_should_list_only_functions_under_their_export_names() {
+    let names: Vec<String> = engine_with_demo()
+        .package_functions(SPEC)
+        .expect("inspectable")
+        .functions
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+
+    assert_eq!(names, ["conf", "thm"]);
+}
+
+#[test]
+fn package_functions_should_keep_default_source_text() {
+    let conf = function(&engine_with_demo(), "conf");
+
+    let defaults: Vec<(Option<&str>, Option<&str>)> =
+        conf.params.iter().map(|p| (p.name.as_deref(), p.default.as_deref())).collect();
+    assert_eq!(
+        defaults,
+        [
+            (Some("title"), Some("[Paper *Title*]")),
+            (Some("lang"), Some("\"en\"")),
+            (Some("rest"), None),
+            (Some("body"), None),
+        ]
+    );
+}
+
+#[test]
+fn package_functions_should_report_parameter_kinds() {
+    let kinds: Vec<ParamKind> =
+        function(&engine_with_demo(), "conf").params.iter().map(|p| p.kind).collect();
+
+    assert_eq!(
+        kinds,
+        [ParamKind::Named, ParamKind::Named, ParamKind::Variadic, ParamKind::Positional]
+    );
+}
+
+#[test]
+fn package_functions_should_read_doc_comments_above_definitions() {
+    let engine = engine_with_demo();
+
+    assert_eq!(
+        (function(&engine, "conf").docs, function(&engine, "thm").docs),
+        (
+            Some("A demo template.\n\nIt sets the language.".to_owned()),
+            Some("A theorem box.".to_owned())
+        )
+    );
+}
+
+#[test]
+fn package_functions_should_request_missing_package() {
+    let result = Engine::new().package_functions(SPEC).expect("valid spec");
+
+    assert_eq!(
+        (result.functions.len(), result.requests),
+        (0, vec![Request::Package { spec: SPEC.to_owned() }])
+    );
+}
+
+#[test]
+fn package_functions_should_leave_earlier_requests_to_the_host() {
+    let engine = engine_with_demo();
+    // A read of a missing package records a request for the host's loop.
+    let other: PackageSpec = "@preview/other:1.0.0".parse().expect("valid spec");
+    let path = VirtualPath::new("lib.typ").expect("valid path");
+    let id = FileId::new(RootedPath::new(VirtualRoot::Package(other), path));
+    assert!(typst::World::file(&engine.world, id).is_err());
+
+    let _ = engine.package_functions(SPEC).expect("inspectable");
+
+    assert_eq!(
+        engine.world.take_requests(),
+        [Request::Package { spec: "@preview/other:1.0.0".to_owned() }]
+    );
+}
+
+#[test]
+fn package_functions_should_reject_invalid_spec() {
+    assert_eq!(
+        Engine::new().package_functions("not a spec"),
+        Err(InspectError::InvalidSpec("not a spec".to_owned()))
+    );
+}
+
+#[test]
+fn function_info_should_take_positional_when_it_has_a_body() {
+    assert!(function(&engine_with_demo(), "thm").takes_positional());
+}

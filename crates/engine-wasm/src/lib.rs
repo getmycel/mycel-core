@@ -117,6 +117,18 @@ impl WasmEngine {
             .unwrap_or_else(|_| "null".to_owned())
     }
 
+    /// The functions the package `spec` exports, as the JSON form of
+    /// `PackageFunctions` (`{ functions: [{ name, docs, params }], requests }`).
+    /// While `requests` isn't empty, fetch those packages and ask again.
+    ///
+    /// # Errors
+    /// Fails on an invalid spec or a package that can't be imported.
+    #[wasm_bindgen(js_name = packageFunctions)]
+    pub fn package_functions(&self, spec: &str) -> Result<String, JsError> {
+        let found = self.engine.package_functions(spec).map_err(js_error)?;
+        serde_json::to_string(&found).map_err(js_error)
+    }
+
     /// Export the last successful compilation as PDF.
     ///
     /// # Errors

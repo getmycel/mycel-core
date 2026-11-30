@@ -53,6 +53,27 @@ export interface Serialized {
   spans: BlockSpan[];
 }
 
+/** How a function parameter is passed. */
+export type ParamKind = "positional" | "named" | "variadic";
+
+/** A parameter of a package function. */
+export interface ParamDoc {
+  /** `null` for a destructuring pattern or an anonymous sink. */
+  name: string | null;
+  kind: ParamKind;
+  /** The default as Typst code (`[Paper Title]`, `"en"`), when there is one. */
+  default: string | null;
+}
+
+/** A function a package exports (`MycelEngine.packageFunctions`). */
+export interface FunctionInfo {
+  /** The name it is exported under. */
+  name: string;
+  /** Its `///` doc comment, when it has one. */
+  docs: string | null;
+  params: ParamDoc[];
+}
+
 /** Where a click in the preview leads (`MycelEngine.jumpFromClick`). */
 export type Jump =
   /** A byte offset in a source file, e.g. `/doc.typ`. */
@@ -154,6 +175,21 @@ export class MycelEngine {
    */
   jumpFromClick(page: number, x: number, y: number): Jump | null {
     return JSON.parse(this.inner.jumpFromClick(page, x, y));
+  }
+
+  /**
+   * The functions the package `spec` exports, sorted by name. Fetches the
+   * package (and packages it imports) first when they aren't loaded yet.
+   */
+  async packageFunctions(spec: string, maxRounds = 10): Promise<FunctionInfo[]> {
+    for (let round = 0; round < maxRounds; round++) {
+      const found: { functions: FunctionInfo[]; requests: Request[] } = JSON.parse(
+        this.inner.packageFunctions(spec),
+      );
+      if (found.requests.length === 0) return found.functions;
+      await Promise.all(found.requests.map((request) => this.fetch(request)));
+    }
+    throw new Error(`package ${spec}: requests did not settle after ${maxRounds} rounds`);
   }
 
   pdf(): Uint8Array {

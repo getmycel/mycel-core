@@ -17,6 +17,7 @@
 //! compilation makes that recompile cheap.
 
 mod engine;
+mod inspect;
 mod sdk;
 
 /// Errors returned by [`MycelWorld`] when the host feeds it files or packages.
@@ -47,6 +48,7 @@ pub enum WorldError {
 }
 
 pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, Severity};
+pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
 
 use std::collections::HashMap;

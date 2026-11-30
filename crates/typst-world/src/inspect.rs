@@ -1,0 +1,214 @@
+//! Package introspection: the functions a package exports, with their
+//! parameters and documentation, for the template options form and the slash
+//! menu.
+
+use serde::{Deserialize, Serialize};
+use typst::WorldExt;
+use typst::foundations::{Func, ParamInfo, Repr, Value};
+use typst::syntax::ast::{self, AstNode};
+use typst::syntax::{LinkedNode, Source, Span, SyntaxKind};
+
+use crate::{Engine, Request};
+
+/// What [`Engine::package_functions`] found.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageFunctions {
+    /// The exported functions, sorted by name. Empty while `requests` isn't.
+    pub functions: Vec<FunctionInfo>,
+    /// Packages to fetch before asking again (the package itself or one it
+    /// imports).
+    pub requests: Vec<Request>,
+}
+
+/// An exported function.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionInfo {
+    /// The name it is exported under (which may differ from its definition).
+    pub name: String,
+    /// The `///` comment above its definition, without the slashes.
+    pub docs: Option<String>,
+    /// Its parameters, in order.
+    pub params: Vec<ParamDoc>,
+}
+
+impl FunctionInfo {
+    /// Whether the function takes positional arguments, such as a content
+    /// body (`#theorem[...]`).
+    pub fn takes_positional(&self) -> bool {
+        self.params.iter().any(|p| p.kind != ParamKind::Named)
+    }
+}
+
+/// A parameter of an exported function.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParamDoc {
+    /// Its name; `None` for a destructuring pattern or an anonymous sink.
+    pub name: Option<String>,
+    /// How it is passed.
+    pub kind: ParamKind,
+    /// The default value as Typst code, e.g. `[Paper Title]` or `"en"`, as
+    /// written in the source when available.
+    pub default: Option<String>,
+}
+
+/// How a parameter is passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ParamKind {
+    /// `f(value)`.
+    Positional,
+    /// `f(name: value)`.
+    Named,
+    /// `f(..values)`: any number of positional (and named) arguments.
+    Variadic,
+}
+
+/// Why a package couldn't be inspected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InspectError {
+    /// The spec isn't of the form `@namespace/name:version`.
+    #[error("invalid package spec `{0}`")]
+    InvalidSpec(String),
+    /// The package is available but importing it failed.
+    #[error("package `{0}` could not be imported")]
+    ImportFailed(String),
+}
+
+impl Engine {
+    /// The functions exported by the package `spec` (`@preview/foo:1.0.0`).
+    ///
+    /// If the package, or a package it imports, isn't loaded yet, the result
+    /// has no functions and lists the [`Request`]s to resolve first, as
+    /// [`Engine::compile`] does.
+    ///
+    /// # Errors
+    /// Fails on an invalid spec, or when the package is loaded but can't be
+    /// imported (for example because of an error in its source).
+    pub fn package_functions(&self, spec: &str) -> Result<PackageFunctions, InspectError> {
+        if spec.parse::<typst::syntax::package::PackageSpec>().is_err() {
+            return Err(InspectError::InvalidSpec(spec.to_owned()));
+        }
+        // Earlier requests belong to the host's compile loop, not to us.
+        let earlier = self.world.take_requests();
+        let module = import_module(self, spec);
+        let requests = self.world.take_requests();
+        for request in earlier {
+            self.world.request(request);
+        }
+        if !requests.is_empty() {
+            return Ok(PackageFunctions { functions: Vec::new(), requests });
+        }
+        let module = module.ok_or_else(|| InspectError::ImportFailed(spec.to_owned()))?;
+
+        let mut functions: Vec<FunctionInfo> = module
+            .scope()
+            .iter()
+            .filter_map(|(name, binding)| match binding.read() {
+                Value::Func(func) => Some(self.function_info(name, func)),
+                _ => None,
+            })
+            .collect();
+        functions.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(PackageFunctions { functions, requests: Vec::new() })
+    }
+
+    fn function_info(&self, name: &str, func: &Func) -> FunctionInfo {
+        FunctionInfo {
+            name: name.to_owned(),
+            docs: func.docs().map(str::to_owned).or_else(|| self.doc_comment(func.span())),
+            params: func.params().map(|param| self.param_doc(&param)).collect(),
+        }
+    }
+
+    fn param_doc(&self, param: &ParamInfo) -> ParamDoc {
+        let kind = if param.variadic() {
+            ParamKind::Variadic
+        } else if param.named() && !param.positional() {
+            ParamKind::Named
+        } else {
+            ParamKind::Positional
+        };
+        let default = match param {
+            ParamInfo::Closure(info) => self.named_default_source(info.span),
+            _ => None,
+        }
+        .or_else(|| param.default().map(|value| value.repr().to_string()));
+        ParamDoc { name: param.name().map(str::to_owned), kind, default }
+    }
+
+    /// The source text of a named parameter's default (`title: [Paper]` →
+    /// `[Paper]`), which keeps markup that a value's `repr` would lose.
+    fn named_default_source(&self, span: Span) -> Option<String> {
+        let source = self.world_source(span)?;
+        let node = source.find(span)?;
+        let named = node.cast::<ast::Named>()?;
+        let range = self.world.range(named.expr().span())?;
+        Some(source.text().get(range)?.trim().to_owned())
+    }
+
+    /// The `///` lines right above the `let` that defines the closure at
+    /// `span`, joined with newlines.
+    fn doc_comment(&self, span: Span) -> Option<String> {
+        let source = self.world_source(span)?;
+        let node = source.find(span)?;
+        let start = definition_start(&node);
+        let before = source.text().get(..start)?;
+        let mut lines: Vec<&str> = before
+            .lines()
+            .rev()
+            // The `let` line itself may start with `#` after a newline.
+            .skip_while(|line| line.trim().is_empty() || line.trim() == "#")
+            .map_while(|line| line.trim_start().strip_prefix("///"))
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        lines.reverse();
+        let text = lines.iter().map(|l| l.strip_prefix(' ').unwrap_or(l)).collect::<Vec<_>>().join("\n");
+        Some(text.trim().to_owned()).filter(|t| !t.is_empty())
+    }
+
+    fn world_source(&self, span: Span) -> Option<Source> {
+        typst::World::source(&self.world, span.id()?).ok()
+    }
+}
+
+/// Offset where the definition of the closure at `node` starts: its `let`
+/// binding (including a leading `#` in markup), or the closure itself.
+fn definition_start(node: &LinkedNode) -> usize {
+    let mut current = node.clone();
+    while let Some(parent) = current.parent() {
+        match parent.kind() {
+            SyntaxKind::LetBinding => return parent.offset(),
+            SyntaxKind::Closure | SyntaxKind::Code | SyntaxKind::CodeBlock => current = parent.clone(),
+            _ => break,
+        }
+    }
+    node.offset()
+}
+
+/// Import the package with `typst-ide`, as `#import "<spec>"` would.
+fn import_module(engine: &Engine, spec: &str) -> Option<typst::foundations::Module> {
+    let source = Source::detached(format!("#import {}", typst_str(spec)));
+    let root = LinkedNode::new(source.root());
+    let literal = find_kind(&root, SyntaxKind::Str)?;
+    match typst_ide::analyze_import(&engine.world, &literal)? {
+        Value::Module(module) => Some(module),
+        _ => None,
+    }
+}
+
+fn find_kind<'a>(node: &LinkedNode<'a>, kind: SyntaxKind) -> Option<LinkedNode<'a>> {
+    if node.kind() == kind {
+        return Some(node.clone());
+    }
+    node.children().find_map(|child| find_kind(&child, kind))
+}
+
+/// A Typst string literal.
+fn typst_str(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}

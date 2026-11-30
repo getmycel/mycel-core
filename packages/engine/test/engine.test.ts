@@ -45,6 +45,38 @@ function engineWithFonts(fetcher: Fetcher): MycelEngine {
   return engine;
 }
 
+/** A minimal `.tar.gz` (ustar) with the given text files, as Universe serves packages. */
+function tarGz(files: Record<string, string>): Uint8Array {
+  const blocks: Uint8Array[] = [];
+  const encoder = new TextEncoder();
+  for (const [name, text] of Object.entries(files)) {
+    const data = encoder.encode(text);
+    const header = new Uint8Array(512);
+    const put = (offset: number, value: string) => header.set(encoder.encode(value), offset);
+    put(0, name);
+    put(100, "0000644\0");
+    put(108, "0000000\0");
+    put(116, "0000000\0");
+    put(124, `${data.length.toString(8).padStart(11, "0")}\0`);
+    put(136, "00000000000\0");
+    put(148, "        ");
+    put(156, "0");
+    put(257, "ustar\0");
+    put(263, "00");
+    const sum = header.reduce((a, b) => a + b, 0);
+    put(148, `${sum.toString(8).padStart(6, "0")}\0 `);
+    blocks.push(header, data, new Uint8Array((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(new Uint8Array(1024));
+  const tar = new Uint8Array(blocks.reduce((n, b) => n + b.length, 0));
+  let offset = 0;
+  for (const block of blocks) {
+    tar.set(block, offset);
+    offset += block.length;
+  }
+  return Bun.gzipSync(tar);
+}
+
 beforeAll(async () => {
   await initEngine(readFileSync(join(import.meta.dir, "../pkg/mycel_engine_wasm_bg.wasm")));
 });
@@ -99,6 +131,38 @@ describe("WasmEngine", () => {
     engine.setMain("#set page(width: 200pt, height: 80pt, margin: 0pt)\nHi");
     expect(engine.compile().ok).toBe(true);
     expect(engine.jumpFromClick(0, 190, 70)).toBeNull();
+  });
+
+  test("lists a package's functions after fetching it", async () => {
+    const archive = tarGz({
+      "typst.toml": '[package]\nname = "demo"\nversion = "0.1.0"\nentrypoint = "lib.typ"\n',
+      "lib.typ": '/// The template.\n#let conf(title: [Title], body) = body\n#let accent = blue\n',
+    });
+    const fetched: string[] = [];
+    const engine = engineWithFonts({
+      ...fakeFetcher(),
+      async package(spec) {
+        fetched.push(spec);
+        return archive;
+      },
+    });
+    const functions = await engine.packageFunctions("@preview/demo:0.1.0");
+    expect(fetched).toEqual(["@preview/demo:0.1.0"]);
+    expect(functions).toEqual([
+      {
+        name: "conf",
+        docs: "The template.",
+        params: [
+          { name: "title", kind: "named", default: "[Title]" },
+          { name: "body", kind: "positional", default: null },
+        ],
+      },
+    ]);
+  });
+
+  test("rejects when a package can't be fetched", async () => {
+    const engine = engineWithFonts(fakeFetcher());
+    await expect(engine.packageFunctions("@preview/missing:1.0.0")).rejects.toThrow(/no network/);
   });
 
   test("exports PDF", () => {
