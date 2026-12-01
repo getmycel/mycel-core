@@ -9,3 +9,4 @@ export * from "./image";
 export * from "./diagnostics";
 export * from "./format";
 export * from "./typst-paste";
+export * from "./typst-code";

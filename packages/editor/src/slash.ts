@@ -1,6 +1,8 @@
 /**
- * Slash menu: typing `/` in an empty paragraph opens a filterable list of
- * blocks to insert. Framework-free: the plugin tracks the query and the
+ * Block menu: typing `#` (Typst's code marker) or `/` in an empty paragraph
+ * opens a filterable list of blocks to insert. After `#` the query is a
+ * function name, so `(`, `[` or a space closes the menu and leaves the typed
+ * text: `#line()` written by hand is converted by `TypstCode` instead. Framework-free: the plugin tracks the query and the
  * highlighted item and handles the keys; the host renders the popup from
  * `onChange` and calls `runSlashItem` when an item is clicked.
  */
@@ -127,14 +129,14 @@ export interface SlashMenuState {
   query: string;
   items: readonly SlashItem[];
   active: number;
-  /** Document range of the `/query` text, replaced when an item runs. */
+  /** Document range of the `/query` or `#query` text, replaced when an item runs. */
   from: number;
   to: number;
 }
 
 interface PluginState {
   open?: SlashMenuState;
-  /** Escape closes the menu until the `/query` text changes. */
+  /** Escape closes the menu while the query keeps growing from this text. */
   dismissed?: string;
 }
 
@@ -149,7 +151,10 @@ export function filterSlashItems(query: string, items: readonly SlashItem[] = SL
   });
 }
 
-/** `/query` of the paragraph holding a collapsed cursor at its end, if any. */
+/**
+ * `/query` or `#query` of the paragraph holding a collapsed cursor at its
+ * end, if any. A `#` query is a Typst identifier; a `/` query may hold spaces.
+ */
 function slashText(state: EditorState): { text: string; from: number; to: number } | undefined {
   const { selection } = state;
   if (!selection.empty) return undefined;
@@ -157,11 +162,12 @@ function slashText(state: EditorState): { text: string; from: number; to: number
   const parent = $from.parent;
   if (parent.type.name !== "paragraph" || $from.parentOffset !== parent.content.size) return undefined;
   const text = parent.textContent;
-  if (!/^\/[^\n/]{0,30}$/.test(text) || parent.childCount > 1) return undefined;
+  const query = /^\/[^\n/]{0,30}$|^#[\p{L}_][\p{L}\p{N}_-]{0,29}$|^#$/u;
+  if (!query.test(text) || parent.childCount > 1) return undefined;
   return { text, from: $from.start(), to: $from.end() };
 }
 
-/** Runs an item: removes the `/query` text, then inserts the block. */
+/** Runs an item: removes the `/query` or `#query` text, then inserts the block. */
 export function runSlashItem(editor: Editor, item: SlashItem) {
   const open = slashKey.getState(editor.state)?.open;
   if (open) editor.chain().deleteRange({ from: open.from, to: open.to }).run();
@@ -196,7 +202,9 @@ export const SlashMenu = Extension.create<SlashMenuOptions>({
             const meta = tr.getMeta(slashKey) as { move?: number; dismiss?: boolean } | undefined;
             const found = slashText(state);
             if (!found || !editor.isEditable) return {};
-            if (meta?.dismiss || prev.dismissed === found.text) return { dismissed: found.text };
+            // Typing on after Escape keeps it closed; deleting back past that point reopens it.
+            if (meta?.dismiss) return { dismissed: found.text };
+            if (prev.dismissed !== undefined && found.text.startsWith(prev.dismissed)) return { dismissed: prev.dismissed };
             const query = found.text.slice(1);
             const extra = options.extraItems();
             const ids = new Set(extra.map((item) => item.id));
