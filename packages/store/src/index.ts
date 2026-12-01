@@ -13,6 +13,42 @@ import type { AssetStore } from "./assets";
 
 export * from "./assets";
 
+/**
+ * A link to another page of the workspace, as a link mark's `href`. Plain
+ * `typst` compiles it as an ordinary link (`#link("mycel://page/<id>")[..]`).
+ * `@mycel/editor` uses the same prefix.
+ */
+export const PAGE_LINK_PREFIX = "mycel://page/";
+
+/** The page id a link points at, if `href` is a page link. */
+export function pageLinkTarget(href: unknown): string | undefined {
+  if (typeof href !== "string" || !href.startsWith(PAGE_LINK_PREFIX)) return undefined;
+  const id = href.slice(PAGE_LINK_PREFIX.length).split(/[?#]/)[0];
+  return id || undefined;
+}
+
+/** The pages a page's content links to (sorted, each once), from its Yjs fragment. */
+export function pageLinksIn(fragment: Y.XmlFragment): string[] {
+  const found = new Set<string>();
+  const walk = (node: Y.XmlFragment | Y.XmlElement) => {
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlText) {
+        for (const op of child.toDelta() as { attributes?: { link?: { href?: unknown } } }[]) {
+          const id = pageLinkTarget(op.attributes?.link?.href);
+          if (id) found.add(id);
+        }
+      } else if (child instanceof Y.XmlElement) {
+        walk(child);
+      }
+    }
+  };
+  walk(fragment);
+  return [...found].sort();
+}
+
+/** How long after an edit a page's links are indexed (they're also indexed on close). */
+const LINK_INDEX_DELAY = 400;
+
 /** Where Yjs documents are kept between sessions. */
 export interface DocStorage {
   /**
@@ -175,6 +211,12 @@ export class Workspace {
      * Pages last opened before this existed have no entry yet.
      */
     private readonly assetRefs: Y.Map<string[]>,
+    /**
+     * Page id → the pages its content links to, kept up to date while the
+     * page is open (for "linked from"). Pages not opened since this existed
+     * have no entry until `indexLinks`.
+     */
+    private readonly pageLinks: Y.Map<string[]>,
     /** `@local/name:version` → the package (see `LibraryPackage`). */
     private readonly library: Y.Map<LibraryPackage>,
     /** Font asset key → the font (see `LibraryFont`). */
@@ -192,6 +234,7 @@ export class Workspace {
       index,
       index.getMap<PageMeta>("pages"),
       index.getMap<string[]>("assetRefs"),
+      index.getMap<string[]>("pageLinks"),
       index.getMap<LibraryPackage>("library"),
       index.getMap<LibraryFont>("fonts"),
       close,
@@ -252,11 +295,48 @@ export class Workspace {
     return id === ancestor || this.ancestors(id).some((p) => p.id === ancestor);
   }
 
-  /** Call `listener` whenever the page list changes; returns an unsubscribe function. */
+  /** Call `listener` whenever the page list or the links between pages change; returns an unsubscribe function. */
   observe(listener: () => void): () => void {
     const handler = () => listener();
     this.pages.observe(handler);
-    return () => this.pages.unobserve(handler);
+    this.pageLinks.observe(handler);
+    return () => {
+      this.pages.unobserve(handler);
+      this.pageLinks.unobserve(handler);
+    };
+  }
+
+  /** The existing pages `id` links to, as last indexed. */
+  linksFrom(id: string): PageMeta[] {
+    return (this.pageLinks.get(id) ?? []).flatMap((target) => {
+      const meta = this.get(target);
+      return meta ? [meta] : [];
+    });
+  }
+
+  /** The pages whose content links to `id` (not `id` itself), by title. */
+  linkedFrom(id: string): PageMeta[] {
+    const from: PageMeta[] = [];
+    for (const [source, targets] of this.pageLinks) {
+      if (source === id || !targets.includes(id)) continue;
+      const meta = this.get(source);
+      if (meta?.kind === "page") from.push(meta);
+    }
+    return from.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  }
+
+  /**
+   * Index the links of pages that have no entry yet (not opened since links
+   * were indexed) by loading each once. Returns how many were loaded.
+   */
+  async indexLinks(): Promise<number> {
+    let loaded = 0;
+    for (const meta of this.list()) {
+      if (meta.kind !== "page" || this.pageLinks.has(meta.id) || !this.pages.has(meta.id)) continue;
+      await (await this.openPage(meta.id)).close();
+      loaded++;
+    }
+    return loaded;
   }
 
   /** The library's packages, by name then newest version first. */
@@ -390,6 +470,7 @@ export class Workspace {
       for (const p of gone) {
         this.pages.delete(p.id);
         this.assetRefs.delete(p.id);
+        this.pageLinks.delete(p.id);
       }
     });
     for (const p of gone) if (p.kind === "page") await this.storage.remove(pageName(p.id));
@@ -403,14 +484,30 @@ export class Workspace {
     const record = () => this.recordAssets(id, files);
     record();
     files.observe(record);
+    const fragment = doc.getXmlFragment("default");
+    // Links are indexed a moment after edits stop: scanning a long page on every keystroke isn't free.
+    let linkTimer: ReturnType<typeof setTimeout> | undefined;
+    const recordLinks = () => {
+      clearTimeout(linkTimer);
+      linkTimer = undefined;
+      this.recordLinks(id, fragment);
+    };
+    const linksChanged = () => {
+      clearTimeout(linkTimer);
+      linkTimer = setTimeout(recordLinks, LINK_INDEX_DELAY);
+    };
+    recordLinks();
+    fragment.observeDeep(linksChanged);
     return {
       id,
       doc,
-      fragment: doc.getXmlFragment("default"),
+      fragment,
       attrs: doc.getMap("attrs"),
       files,
       close: async () => {
         files.unobserve(record);
+        fragment.unobserveDeep(linksChanged);
+        if (linkTimer !== undefined) recordLinks();
         await close();
         doc.destroy();
       },
@@ -424,6 +521,15 @@ export class Workspace {
     const known = this.assetRefs.get(id);
     if (known && known.length === keys.length && known.every((key, i) => key === keys[i])) return;
     this.assetRefs.set(id, keys);
+  }
+
+  /** Note which pages page `id` links to (if it still exists). */
+  private recordLinks(id: string, fragment: Y.XmlFragment) {
+    if (this.pages.get(id)?.kind !== "page") return;
+    const targets = pageLinksIn(fragment);
+    const known = this.pageLinks.get(id);
+    if (known && known.length === targets.length && known.every((target, i) => target === targets[i])) return;
+    this.pageLinks.set(id, targets);
   }
 
   /**

@@ -1,6 +1,7 @@
 /** The local workspace: page index and page documents, over in-memory storage. */
 import { describe, expect, test } from "bun:test";
-import { Workspace, memoryStorage } from "../src/index";
+import * as Y from "yjs";
+import { PAGE_LINK_PREFIX, Workspace, memoryStorage, pageLinkTarget } from "../src/index";
 
 /** A clock that ticks one millisecond per reading. */
 const clock = () => {
@@ -212,5 +213,87 @@ describe("library", () => {
     stop();
     ws.removeFont("k");
     expect(calls).toBe(2);
+  });
+
+  describe("page links", () => {
+    /** Append a paragraph linking to `target` (as y-prosemirror stores a link mark). */
+    const addLink = (fragment: Y.XmlFragment, target: string, text = "see") => {
+      const paragraph = new Y.XmlElement("paragraph");
+      const run = new Y.XmlText();
+      paragraph.insert(0, [run]);
+      fragment.push([paragraph]);
+      run.insert(0, "Read ");
+      run.insert(5, text, { link: { href: pageLinkHref(target) } });
+    };
+    const pageLinkHref = (id: string) => `${PAGE_LINK_PREFIX}${id}`;
+
+    test("should_read_a_page_id_from_a_page_link_only", () => {
+      expect(pageLinkTarget("mycel://page/abc")).toBe("abc");
+      expect(pageLinkTarget("mycel://page/abc#part")).toBe("abc");
+      expect(pageLinkTarget("https://example.com")).toBeUndefined();
+      expect(pageLinkTarget("mycel://page/")).toBeUndefined();
+      expect(pageLinkTarget(undefined)).toBeUndefined();
+    });
+
+    test("should_list_pages_linking_to_a_page_once_it_closes", async () => {
+      const ws = await Workspace.open(memoryStorage(), clock());
+      const target = ws.create("Target");
+      const a = ws.create("Alpha");
+      const b = ws.create("Beta");
+      for (const id of [b, a]) {
+        const page = await ws.openPage(id);
+        addLink(page.fragment, target);
+        addLink(page.fragment, target, "again");
+        await page.close();
+      }
+      expect(ws.linkedFrom(target).map((p) => p.title)).toEqual(["Alpha", "Beta"]);
+      expect(ws.linksFrom(a).map((p) => p.id)).toEqual([target]);
+      expect(ws.linkedFrom(a)).toEqual([]);
+    });
+
+    test("should_index_links_a_moment_after_an_edit", async () => {
+      const ws = await Workspace.open(memoryStorage(), clock());
+      const target = ws.create("Target");
+      const page = await ws.openPage(ws.create("Source"));
+      let changes = 0;
+      const stop = ws.observe(() => changes++);
+      addLink(page.fragment, target);
+      expect(ws.linkedFrom(target)).toEqual([]);
+      await Bun.sleep(450);
+      expect(ws.linkedFrom(target).map((p) => p.title)).toEqual(["Source"]);
+      expect(changes).toBeGreaterThan(0);
+      stop();
+      await page.close();
+    });
+
+    test("should_drop_a_removed_pages_links_and_ignore_self_links", async () => {
+      const ws = await Workspace.open(memoryStorage(), clock());
+      const target = ws.create("Target");
+      const source = ws.create("Source");
+      for (const id of [source, target]) {
+        const page = await ws.openPage(id);
+        addLink(page.fragment, target);
+        await page.close();
+      }
+      expect(ws.linkedFrom(target).map((p) => p.id)).toEqual([source]);
+      await ws.remove(source);
+      expect(ws.linkedFrom(target)).toEqual([]);
+    });
+
+    test("should_index_pages_not_opened_since_links_were_indexed", async () => {
+      const storage = memoryStorage();
+      const ws = await Workspace.open(storage, clock());
+      const target = ws.create("Target");
+      const source = ws.create("Source");
+      const page = await ws.openPage(source);
+      addLink(page.fragment, target);
+      await page.close();
+      // As if the page was last edited before links were indexed.
+      ws["pageLinks"].delete(source);
+      expect(ws.linkedFrom(target)).toEqual([]);
+      expect(await ws.indexLinks()).toBe(2);
+      expect(ws.linkedFrom(target).map((p) => p.id)).toEqual([source]);
+      expect(await ws.indexLinks()).toBe(0);
+    });
   });
 });
