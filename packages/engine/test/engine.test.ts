@@ -441,6 +441,18 @@ describe("preview updates", () => {
     const points = await engine.jumpFromCursor("/doc.typ", doc.indexOf("Second") + 2);
     expect(points.map((p) => p.page)).toEqual([1]);
   });
+
+  test("regions finds a block's area on its page", async () => {
+    const engine = engineWithFonts(fakeFetcher());
+    const doc = "First\n#pagebreak()\n#rect(width: 40pt, height: 20pt)";
+    await engine.setFile("/doc.typ", new TextEncoder().encode(doc));
+    await engine.setMain('#include "/doc.typ"');
+    expect((await engine.compile()).ok).toBe(true);
+    const start = doc.indexOf("#rect");
+    const [rects] = await engine.regions("/doc.typ", [[start, doc.length]]);
+    // 20pt plus half of the rect's default 1pt stroke above and below.
+    expect(rects?.map((r) => [r.page, Math.round(r.height)])).toEqual([[1, 21]]);
+  });
 });
 
 describe("sourceOffsetFromText", () => {

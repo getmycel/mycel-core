@@ -306,6 +306,22 @@ impl Engine {
             .collect()
     }
 
+    /// Where each of `ranges` (byte ranges into the project file `path`, as
+    /// it was for the last successful compile) appears in that compile's
+    /// document: at most one rectangle per page, widened to the page's drawn
+    /// area and padded by `pad` points vertically. A range that produced
+    /// nothing visible gets no rectangles; all are empty when nothing was
+    /// compiled yet or the file wasn't part of that compile.
+    pub fn regions(&self, path: &str, ranges: &[(usize, usize)], pad: f64) -> Vec<Vec<crate::PageRect>> {
+        let found = self.document.as_ref().zip(
+            crate::project_id(path).ok().and_then(|id| self.document_sources.get(&id)),
+        );
+        match found {
+            Some((document, source)) => crate::regions::regions(document.pages(), source, ranges, pad),
+            None => vec![Vec::new(); ranges.len()],
+        }
+    }
+
     fn diagnostic(&self, diag: &SourceDiagnostic) -> Diagnostic {
         let file = diag.span.id().map(file_name);
         let range = self.world.range(diag.span).map(|r| (r.start, r.end));

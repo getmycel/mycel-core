@@ -170,6 +170,18 @@ export type Jump =
   | { type: "position"; page: number; x: number; y: number };
 
 /** A point on a page: zero-based page, points from its top left. */
+/**
+ * A rectangle on a page, in points from its top left corner (the units of
+ * the page SVG's `viewBox`).
+ */
+export interface PageRect {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface PagePoint {
   page: number;
   x: number;
@@ -343,6 +355,11 @@ export interface EngineCore {
   /** Where the text at byte `offset` of `path` appears in the last good document. */
   jumpFromCursor(path: string, offset: number): Promise<PagePoint[]>;
   /**
+   * Where each byte range of project file `path` appears in the last
+   * successful compile: per range, at most one rectangle per page.
+   */
+  regions(path: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<PageRect[][]>;
+  /**
    * Compile. A page the previous successful compile returned may come back
    * as an empty string; `MycelEngine.compile` fills it in from its key.
    */
@@ -380,6 +397,7 @@ export function wasmCore(): EngineCore {
     compile: async () => JSON.parse(inner.compile()),
     jumpFromClick: async (page, x, y) => JSON.parse(inner.jumpFromClick(page, x, y)),
     jumpFromCursor: async (path, offset) => JSON.parse(inner.jumpFromCursor(path, offset)),
+    regions: async (path, ranges, pad) => JSON.parse(inner.regions(path, JSON.stringify(ranges), pad)),
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
     templateStarter: async (spec) => JSON.parse(inner.templateStarter(spec)),
     templateFile: async (spec, path) => inner.templateFile(spec, path),
@@ -453,6 +471,11 @@ export class MycelEngine {
    */
   jumpFromCursor(path: string, offset: number): Promise<PagePoint[]> {
     return this.core.jumpFromCursor(path, offset);
+  }
+
+  /** See `EngineCore.regions`. */
+  regions(path: string, ranges: readonly (readonly [number, number])[], pad = 0): Promise<PageRect[][]> {
+    return ranges.length ? this.core.regions(path, ranges, pad) : Promise.resolve([]);
   }
 
   /** Serialize a block document to Typst (with block spans). */

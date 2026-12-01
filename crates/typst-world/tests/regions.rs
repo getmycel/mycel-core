@@ -1,0 +1,92 @@
+//! Block regions: where a source range's output sits on the rendered page.
+#![expect(clippy::expect_used, reason = "test helpers fail loudly by design")]
+
+use mycel_world::{Engine, PageRect};
+
+/// A small page with a margin, so the text column doesn't start at zero.
+const PAGE: &str = "#set page(width: 200pt, height: 300pt, margin: 20pt)\n#set text(size: 10pt)\n";
+
+fn engine_with_doc(doc: &str) -> Engine {
+    let mut engine = Engine::new();
+    engine
+        .world
+        .set_file("/doc.typ", doc.as_bytes().to_vec())
+        .expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    let output = engine.compile();
+    assert!(output.ok, "{:?}", output.diagnostics);
+    engine
+}
+
+/// The byte range of `needle` in `doc`.
+fn range_of(doc: &str, needle: &str) -> (usize, usize) {
+    let start = doc.find(needle).expect("needle in doc");
+    (start, start + needle.len())
+}
+
+fn single(rects: &[Vec<PageRect>]) -> PageRect {
+    assert_eq!(rects.len(), 1);
+    assert_eq!(rects[0].len(), 1, "{rects:?}");
+    rects[0][0]
+}
+
+#[test]
+fn regions_should_place_a_later_block_below_an_earlier_one() {
+    let doc = "First paragraph.\n\n#rect(width: 50pt, height: 30pt)\n\nLast paragraph.";
+    let engine = engine_with_doc(doc);
+
+    let rects = engine.regions(
+        "/doc.typ",
+        &[range_of(doc, "First paragraph."), range_of(doc, "#rect(width: 50pt, height: 30pt)")],
+        0.0,
+    );
+
+    assert!(rects[1][0].y > rects[0][0].y + rects[0][0].height - 0.01, "{rects:?}");
+}
+
+#[test]
+fn regions_should_cover_a_shape_drawn_by_a_call() {
+    let doc = "Intro.\n\n#rect(width: 50pt, height: 30pt)\n\nOutro.";
+    let engine = engine_with_doc(doc);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 50pt, height: 30pt)")], 0.0));
+
+    assert!((rect.height - 30.0).abs() < 1.5, "{rect:?}");
+}
+
+#[test]
+fn regions_should_span_the_text_column_horizontally() {
+    let doc = "A line of text that is long enough to wrap across the whole column width.\n\n#rect(width: 20pt, height: 10pt)";
+    let engine = engine_with_doc(doc);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 20pt, height: 10pt)")], 0.0));
+
+    assert!(rect.x >= 19.0 && rect.width > 100.0, "{rect:?}");
+}
+
+#[test]
+fn regions_should_be_empty_for_a_range_that_draws_nothing() {
+    let doc = "#let x = 1\n\nText.";
+    let engine = engine_with_doc(doc);
+
+    let rects = engine.regions("/doc.typ", &[range_of(doc, "#let x = 1")], 0.0);
+
+    assert_eq!(rects, vec![Vec::new()]);
+}
+
+#[test]
+fn regions_should_return_one_rect_per_page_for_a_block_across_pages() {
+    let doc = "#block[#for i in range(80) [Line #i \\ ]]";
+    let engine = engine_with_doc(doc);
+
+    let rects = engine.regions("/doc.typ", &[(0, doc.len())], 0.0);
+
+    assert!(rects[0].len() >= 2 && rects[0][1].page == 1, "{rects:?}");
+}
+
+#[test]
+fn regions_should_be_empty_before_anything_compiled() {
+    let engine = Engine::new();
+
+    assert_eq!(engine.regions("/doc.typ", &[(0, 3)], 0.0), vec![Vec::new()]);
+}
