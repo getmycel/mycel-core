@@ -101,7 +101,8 @@ pub struct Mark {
 /// `#show: <name>.with(<args>)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Template {
-    /// Package spec, e.g. `@preview/charged-ieee:0.1.4`.
+    /// Package spec, e.g. `@preview/charged-ieee:0.1.4`, or a template file
+    /// next to the document, e.g. `template.typ`.
     pub package: String,
     /// Imported names; `["*"]` for a wildcard import.
     pub items: Vec<String>,

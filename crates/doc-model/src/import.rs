@@ -17,16 +17,18 @@ pub fn from_typst(source: &str) -> Node {
     let root = typst_syntax::parse(source);
     let children: Vec<&SyntaxNode> = root.children().collect();
     let mut doc = Node::new(kind::DOC);
-    let rest = match detect_template(&children) {
-        Some((template, rest)) => {
-            if let Ok(value) = serde_json::to_value(template) {
+    match detect_template(&children) {
+        Some(found) => {
+            if let Ok(value) = serde_json::to_value(found.template) {
                 doc.attrs.insert("template".into(), value);
             }
-            rest
+            // Comments above the header stay, as the document's first blocks
+            // (the header is always written first; comments don't render).
+            doc.content = blocks(&children[found.comments], false);
+            doc.content.extend(blocks(&children[found.rest..], false));
         }
-        None => 0,
-    };
-    doc.content = blocks(&children[rest..], false);
+        None => doc.content = blocks(&children, false),
+    }
     doc
 }
 
@@ -39,14 +41,36 @@ fn is_trivia(node: &SyntaxNode) -> bool {
     matches!(node.kind(), SyntaxKind::Space | SyntaxKind::Parbreak)
 }
 
+fn is_comment(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), SyntaxKind::LineComment | SyntaxKind::BlockComment)
+}
+
+/// A template header found by [`detect_template`].
+struct TemplateHeader {
+    template: Template,
+    /// Nodes before the header: comments (and the space between them).
+    comments: std::ops::Range<usize>,
+    /// Index of the first body node.
+    rest: usize,
+}
+
 /// Recognize `#import "<pkg>": items` followed by `#show: name.with(..)` at
-/// the very top. Returns the template and the index of the first body node.
-fn detect_template(nodes: &[&SyntaxNode]) -> Option<(Template, usize)> {
-    let mut i = nodes.iter().position(|n| !is_trivia(n))?;
+/// the top, after any comments (a starter often begins with a note on how
+/// to compile it).
+fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
+    let first = nodes.iter().position(|n| !is_trivia(n))?;
+    let mut i = first;
+    while nodes.get(i).is_some_and(|n| is_trivia(n) || is_comment(n)) {
+        i += 1;
+    }
+    let comments = first..i;
     let import = expect_hash_expr(nodes, &mut i)?.cast::<ast::ModuleImport>()?;
     let ast::Expr::Str(package) = import.source() else { return None };
     let package = package.get().to_string();
-    if !package.starts_with('@') || import.new_name().is_some() {
+    // A package (`@preview/x:1.0.0`) or a template file next to the document.
+    let is_typ = std::path::Path::new(&package).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"));
+    let local_file = !package.starts_with('@') && is_typ && !package.contains("://");
+    if !(package.starts_with('@') || local_file) || import.new_name().is_some() {
         return None;
     }
     let items = match import.imports()? {
@@ -82,7 +106,7 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<(Template, usize)> {
     if !(items.iter().any(|item| *item == name || item == "*")) {
         return None;
     }
-    Some((Template { package, items, name, args }, i))
+    Some(TemplateHeader { template: Template { package, items, name, args }, comments, rest: i })
 }
 
 /// At `nodes[*i]`, expect `#` followed by an expression; advance past both.
@@ -261,15 +285,22 @@ fn blocks(nodes: &[&SyntaxNode], list_item: bool) -> Vec<Node> {
             SyntaxKind::Hash => {
                 let end = expr_end(nodes, i);
                 let first_line = list_item && b.out.is_empty();
-                if b.para.is_empty() && !first_line && at_line_end(nodes, end) {
+                // `#figure(..) <label>`: a call labelled on its own line is still a block.
+                let label = trailing_label(nodes, end);
+                let block_end = label.map_or(end, |(_, after)| after);
+                if b.para.is_empty() && !first_line && at_line_end(nodes, block_end) {
                     let source = src_range(&nodes[i..end]);
-                    let block = nodes
+                    let mut block = nodes
                         .get(i + 1)
                         .map_or_else(|| raw_block(&source), |expr| code_expr_block(expr, &source));
+                    if let Some((label, _)) = label {
+                        block.attrs.insert("label".into(), Value::String(src(label)));
+                    }
                     b.block(block);
-                } else {
-                    b.para.extend_from_slice(&nodes[i..end]);
+                    i = block_end;
+                    continue;
                 }
+                b.para.extend_from_slice(&nodes[i..end]);
                 i = end;
                 continue;
             }
@@ -301,6 +332,13 @@ fn expr_end(nodes: &[&SyntaxNode], i: usize) -> usize {
         end += 2;
     }
     end
+}
+
+/// A label at `i` (after an optional same-line space) and the index after it.
+fn trailing_label<'a>(nodes: &[&'a SyntaxNode], i: usize) -> Option<(&'a SyntaxNode, usize)> {
+    let same_line_space = |n: &&SyntaxNode| n.kind() == SyntaxKind::Space && !n.leaf_text().contains('\n');
+    let at = if nodes.get(i).is_some_and(same_line_space) { i + 1 } else { i };
+    nodes.get(at).filter(|n| n.kind() == SyntaxKind::Label).map(|label| (*label, at + 1))
 }
 
 /// Whether position `i` is the end of a line (or of the markup).

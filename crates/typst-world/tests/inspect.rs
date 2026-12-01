@@ -144,3 +144,26 @@ fn package_functions_should_reject_invalid_spec() {
 fn function_info_should_take_positional_when_it_has_a_body() {
     assert!(function(&engine_with_demo(), "thm").takes_positional());
 }
+
+#[test]
+fn package_functions_should_list_a_project_template_file() {
+    let mut engine = Engine::new();
+    engine
+        .world
+        .set_file("/template.typ", b"/// The thesis.\n#let thesis(title: [T], body) = body\n".to_vec())
+        .expect("valid path");
+
+    let found = engine.package_functions("template.typ").expect("project file");
+
+    let names: Vec<&str> = found.functions.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["thesis"]);
+}
+
+#[test]
+fn package_functions_should_refuse_paths_outside_the_project() {
+    let engine = Engine::new();
+
+    let error = engine.package_functions("../secret.typ").expect_err("not a project file");
+
+    assert!(matches!(error, InspectError::InvalidSpec(_)));
+}

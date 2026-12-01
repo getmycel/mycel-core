@@ -78,7 +78,9 @@ pub enum InspectError {
 }
 
 impl Engine {
-    /// The functions exported by the package `spec` (`@preview/foo:1.0.0`).
+    /// The functions exported by the package `spec` (`@preview/foo:1.0.0`),
+    /// or by a project file imported as the document imports it
+    /// (`template.typ`, relative to `/doc.typ`, which sits at the root).
     ///
     /// If the package, or a package it imports, isn't loaded yet, the result
     /// has no functions and lists the [`Request`]s to resolve first, as
@@ -88,7 +90,8 @@ impl Engine {
     /// Fails on an invalid spec, or when the package is loaded but can't be
     /// imported (for example because of an error in its source).
     pub fn package_functions(&self, spec: &str) -> Result<PackageFunctions, InspectError> {
-        if spec.parse::<typst::syntax::package::PackageSpec>().is_err() {
+        let is_package = spec.parse::<typst::syntax::package::PackageSpec>().is_ok();
+        if !is_package && !is_project_typ(spec) {
             return Err(InspectError::InvalidSpec(spec.to_owned()));
         }
         // Earlier requests belong to the host's compile loop, not to us.
@@ -190,9 +193,22 @@ fn definition_start(node: &LinkedNode) -> usize {
     node.offset()
 }
 
-/// Import the package with `typst-ide`, as `#import "<spec>"` would.
+/// Whether `spec` is a project `.typ` file path (not a package, not a URL).
+fn is_project_typ(spec: &str) -> bool {
+    let is_typ = std::path::Path::new(spec).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"));
+    !spec.starts_with('@') && !spec.contains("://") && !spec.contains("..") && is_typ
+}
+
+/// Import the package or project file with `typst-ide`, as `#import "<spec>"`
+/// in `/doc.typ` would.
 fn import_module(engine: &Engine, spec: &str) -> Option<typst::foundations::Module> {
-    let source = Source::detached(format!("#import {}", typst_str(spec)));
+    // A project path resolves against the importing file, so the import is
+    // made from `/doc.typ`'s place; a package doesn't care.
+    let text = format!("#import {}", typst_str(spec));
+    let source = match crate::project_id("/doc.typ") {
+        Ok(id) if is_project_typ(spec) => Source::new(id, text),
+        _ => Source::detached(text),
+    };
     let root = LinkedNode::new(source.root());
     let literal = find_kind(&root, SyntaxKind::Str)?;
     match typst_ide::analyze_import(&engine.world, &literal)? {

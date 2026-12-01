@@ -118,6 +118,36 @@ fn serializer_should_emit_template_header() {
 }
 
 #[test]
+fn importer_should_read_a_local_template_file_header() {
+    let source = "#import \"template.typ\": thesis\n#show: thesis.with(\n  title: [My thesis],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template: Template = serde_json::from_value(d.attrs["template"].clone()).unwrap();
+    assert_eq!((template.package.as_str(), template.name.as_str()), ("template.typ", "thesis"));
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_find_a_template_header_after_comments() {
+    let source = "// How to compile this\n// typst compile main.typ\n\n#import \"@local/thesis:0.2.1\": thesis, appendix\n\n#show: thesis.with(\n  title: [T],\n  keywords: (\"a\", \"b\"),\n)\n\n= Intro\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template: Template = serde_json::from_value(d.attrs["template"].clone()).unwrap();
+    assert_eq!((template.package.as_str(), d.content[0].kind.as_str()), ("@local/thesis:0.2.1", "rawTypst"));
+    assert!(typ(&d).starts_with("#import \"@local/thesis:0.2.1\": thesis, appendix\n#show: thesis.with("));
+}
+
+#[test]
+fn importer_should_keep_a_labelled_call_as_a_block() {
+    let source = "As in @tab here\n\n#figure(table(columns: 2)[a][b], caption: [Barriers]) <tab>\n\nAfter.\n";
+    let d = mycel_doc_model::from_typst(source);
+    let figure = &d.content[1];
+    assert_eq!(
+        (figure.kind.as_str(), figure.str_attr("label"), figure.str_attr("name")),
+        (kind::FUNCTION_BLOCK, Some("<tab>"), Some("figure"))
+    );
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
 fn serializer_should_record_block_spans() {
     let d = doc(vec![
         Node::new(kind::HEADING).attr("level", 1).attr("id", "h").with(vec![text("T")]),
