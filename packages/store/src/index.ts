@@ -44,6 +44,21 @@ export function indexedDbStorage(): DocStorage {
   };
 }
 
+/**
+ * Read IndexedDB document `name` (as `indexedDbStorage` keeps it) as one Yjs
+ * update; `undefined` when there is none. For copying a workspace elsewhere.
+ */
+export async function readIndexedDbDoc(name: string): Promise<Uint8Array | undefined> {
+  const doc = new Y.Doc();
+  const persistence = new IndexeddbPersistence(name, doc);
+  await persistence.whenSynced;
+  const empty = doc.store.clients.size === 0;
+  const update = Y.encodeStateAsUpdate(doc);
+  await persistence.destroy();
+  doc.destroy();
+  return empty ? undefined : update;
+}
+
 /** Documents kept in memory as Yjs updates, for tests and previews. */
 export function memoryStorage(): DocStorage & { names(): string[] } {
   const stored = new Map<string, Uint8Array[]>();
