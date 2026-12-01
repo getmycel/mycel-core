@@ -150,6 +150,15 @@ impl WasmEngine {
         serde_json::to_string(&self.engine.regions(path, &ranges, pad)).unwrap_or_else(|_| "[]".to_owned())
     }
 
+    /// The text each byte range of the project file `path` produced in the
+    /// last successful compile: `ranges` is a JSON `[[start, end], …]`, the
+    /// result a JSON array of strings, one per range.
+    #[wasm_bindgen]
+    pub fn texts(&self, path: &str, ranges: &str) -> String {
+        let ranges: Vec<(usize, usize)> = serde_json::from_str(ranges).unwrap_or_default();
+        serde_json::to_string(&self.engine.texts(path, &ranges)).unwrap_or_else(|_| "[]".to_owned())
+    }
+
     /// The functions the package `spec` exports, as the JSON form of
     /// `PackageFunctions` (`{ functions: [{ name, docs, params }], requests }`).
     /// While `requests` isn't empty, fetch those packages and ask again.

@@ -182,6 +182,24 @@ export interface PageRect {
   height: number;
 }
 
+/** How a run of text is set (`MycelEngine.texts`). */
+export interface TextStyle {
+  family: string;
+  /** Points. */
+  size: number;
+  /** 100–900. */
+  weight: number;
+  italic: boolean;
+  /** `#rrggbb`, when the fill is a solid colour. */
+  color: string | null;
+}
+
+/** The text a source range produced, and the style of its longest run. */
+export interface RangeText {
+  text: string;
+  style: TextStyle | null;
+}
+
 export interface PagePoint {
   page: number;
   x: number;
@@ -360,6 +378,11 @@ export interface EngineCore {
    */
   regions(path: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<PageRect[][]>;
   /**
+   * The text each byte range of project file `path` produced in the last
+   * successful compile (a citation as its style formats it, a numbered heading).
+   */
+  texts(path: string, ranges: readonly (readonly [number, number])[]): Promise<RangeText[]>;
+  /**
    * Compile. A page the previous successful compile returned may come back
    * as an empty string; `MycelEngine.compile` fills it in from its key.
    */
@@ -398,6 +421,7 @@ export function wasmCore(): EngineCore {
     jumpFromClick: async (page, x, y) => JSON.parse(inner.jumpFromClick(page, x, y)),
     jumpFromCursor: async (path, offset) => JSON.parse(inner.jumpFromCursor(path, offset)),
     regions: async (path, ranges, pad) => JSON.parse(inner.regions(path, JSON.stringify(ranges), pad)),
+    texts: async (path, ranges) => JSON.parse(inner.texts(path, JSON.stringify(ranges))),
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
     templateStarter: async (spec) => JSON.parse(inner.templateStarter(spec)),
     templateFile: async (spec, path) => inner.templateFile(spec, path),
@@ -471,6 +495,11 @@ export class MycelEngine {
    */
   jumpFromCursor(path: string, offset: number): Promise<PagePoint[]> {
     return this.core.jumpFromCursor(path, offset);
+  }
+
+  /** See `EngineCore.texts`. */
+  texts(path: string, ranges: readonly (readonly [number, number])[]): Promise<RangeText[]> {
+    return ranges.length ? this.core.texts(path, ranges) : Promise.resolve([]);
   }
 
   /** See `EngineCore.regions`. */
@@ -679,6 +708,10 @@ async function fetchWithRetry(
 /** A fetcher that talks to Typst Universe and the network directly (the desktop app's fetcher). */
 export const directFetcher: Fetcher = {
   async package(spec) {
+    // `@local` packages come from the workspace's library, never the network.
+    if (spec.startsWith("@local/")) {
+      throw new Error(`${spec} isn't in My templates on this device; upload it under New from template`);
+    }
     let response: Response;
     try {
       response = await fetchWithRetry(universeUrl(spec));

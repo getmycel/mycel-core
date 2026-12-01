@@ -1,11 +1,15 @@
 //! Where source ranges ended up on the page: the area of the rendered
 //! document that the text, shapes and images produced by a range cover, for
-//! showing a block's own rendering in the editor.
+//! showing a block's own rendering in the editor, and the text a range
+//! produced (a citation as the bibliography style formats it, a heading
+//! with its number).
 
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use typst::layout::{Abs, Frame, FrameItem, Point, Rect, Transform};
+use typst::text::{FontStyle, TextItem};
+use typst::visualize::Paint;
 use typst::syntax::{Source, Span};
 
 /// A rectangle on a page of the compiled document, in points from the page's
@@ -22,6 +26,46 @@ pub struct PageRect {
     pub width: f64,
     /// Height in points.
     pub height: f64,
+}
+
+/// How a run of text is set: enough to give an editor heading the same look.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextStyle {
+    /// The font family, e.g. `Libertinus Serif`.
+    pub family: String,
+    /// Font size in points.
+    pub size: f64,
+    /// Weight, 100–900.
+    pub weight: u16,
+    /// Italic or oblique.
+    pub italic: bool,
+    /// The fill as `#rrggbb`, when it is a solid colour.
+    pub color: Option<String>,
+}
+
+impl TextStyle {
+    fn of(text: &TextItem) -> Self {
+        let info = text.font.font().info();
+        Self {
+            family: info.family.clone(),
+            size: text.size.to_pt(),
+            weight: info.variant.weight.to_number(),
+            italic: info.variant.style != FontStyle::Normal,
+            color: match &text.fill {
+                Paint::Solid(color) => Some(color.to_hex().to_string()),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The text a range produced, and the style of its main run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RangeText {
+    /// The runs joined in reading order (see [`crate::Engine::texts`]).
+    pub text: String,
+    /// The style of the longest run (for a heading: its title, not its number).
+    pub style: Option<TextStyle>,
 }
 
 /// A rectangle being grown point by point.
@@ -54,25 +98,65 @@ fn transformed(rect: Rect, ts: Transform) -> Option<Bounds> {
     Bounds::of(corners.map(|p| p.transform(ts)))
 }
 
+/// A run of text as drawn: its text and style, and where its advance starts
+/// and ends horizontally (glyph outlines would make neighbours look apart).
+struct TextRun {
+    text: String,
+    style: TextStyle,
+    start_x: Abs,
+    end_x: Abs,
+    /// The baseline's height on the page.
+    baseline: Abs,
+    size: Abs,
+}
+
 /// One drawn item: where it is on the page and which source it came from.
 struct Drawn {
     bounds: Bounds,
-    range: Range<usize>,
+    /// The source range it came from, when that's in `source` (template
+    /// code, a package, Typst's own text such as heading numbers: `None`).
+    range: Option<Range<usize>>,
+    /// The text of a text run, how it is set, and its advance on the page.
+    text: Option<TextRun>,
 }
 
 /// Collects the drawn items of `frame` whose spans point into `source`.
-fn collect(frame: &Frame, ts: Transform, source: &Source, out: &mut Vec<Drawn>, all: &mut Option<Bounds>) {
+/// Collects the drawn items of `frame` (and the areas of its links into
+/// `links`) whose spans point into `source`.
+fn collect(
+    frame: &Frame,
+    ts: Transform,
+    source: &Source,
+    out: &mut Vec<Drawn>,
+    all: &mut Option<Bounds>,
+    links: &mut Vec<Bounds>,
+) {
     for (pos, item) in frame.items() {
         let at = ts.pre_concat(Transform::translate(pos.x, pos.y));
+        let mut text_run = None;
         let (rect, spans): (Rect, Vec<Span>) = match item {
             FrameItem::Group(group) => {
-                collect(&group.frame, at.pre_concat(group.transform), source, out, all);
+                collect(&group.frame, at.pre_concat(group.transform), source, out, all, links);
                 continue;
             }
-            FrameItem::Text(text) => (text.bbox(), text.glyphs.iter().map(|g| g.span.0).collect()),
+            FrameItem::Text(text) => {
+                text_run = Some(TextRun {
+                    text: text.text.to_string(),
+                    style: TextStyle::of(text),
+                    start_x: Point::zero().transform(at).x,
+                    end_x: Point::new(text.width(), Abs::zero()).transform(at).x,
+                    baseline: Point::zero().transform(at).y,
+                    size: text.size,
+                });
+                (text.bbox(), text.glyphs.iter().map(|g| g.span.0).collect())
+            }
             FrameItem::Shape(shape, span) => (shape.bbox(true), vec![*span]),
             FrameItem::Image(_, size, span) => (Rect { min: Point::zero(), max: size.to_point() }, vec![*span]),
-            FrameItem::Link(..) | FrameItem::Tag(_) => continue,
+            FrameItem::Link(_, size) => {
+                links.extend(transformed(Rect { min: Point::zero(), max: size.to_point() }, at));
+                continue;
+            }
+            FrameItem::Tag(_) => continue,
         };
         let Some(bounds) = transformed(rect, at) else { continue };
         *all = Some(all.map_or(bounds, |b| b.union(bounds)));
@@ -81,9 +165,11 @@ fn collect(frame: &Frame, ts: Transform, source: &Source, out: &mut Vec<Drawn>, 
             .iter()
             .filter(|span| span.id() == Some(source.id()))
             .filter_map(|span| source.find(*span).map(|node| node.range()));
-        let Some(first) = ranges.next() else { continue };
-        let range = ranges.fold(first, |acc, r| acc.start.min(r.start)..acc.end.max(r.end));
-        out.push(Drawn { bounds, range });
+        let range = ranges.next().map(|first| ranges.fold(first, |acc, r| acc.start.min(r.start)..acc.end.max(r.end)));
+        // Shapes and images from elsewhere don't matter; text might (see `texts`).
+        if range.is_some() || text_run.is_some() {
+            out.push(Drawn { bounds, range, text: text_run });
+        }
     }
 }
 
@@ -104,10 +190,12 @@ pub(crate) fn regions(
     for (index, page) in pages.iter().enumerate() {
         let mut drawn = Vec::new();
         let mut all = None;
-        collect(&page.frame, Transform::identity(), source, &mut drawn, &mut all);
+        collect(&page.frame, Transform::identity(), source, &mut drawn, &mut all, &mut Vec::new());
         let Some(column) = all else { continue };
         for (rects, &(start, end)) in result.iter_mut().zip(ranges) {
-            let inside = drawn.iter().filter(|d| d.range.start >= start && d.range.end <= end);
+            let inside = drawn
+                .iter()
+                .filter(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end));
             let Some(block) = inside.map(|d| d.bounds).reduce(Bounds::union) else { continue };
             let top = (block.min.y.to_pt() - pad).max(0.0);
             let bottom = (block.max.y.to_pt() + pad).min(page.frame.height().to_pt());
@@ -121,4 +209,155 @@ pub(crate) fn regions(
         }
     }
     result
+}
+
+/// Where an element (a heading, a reference) was laid out: its page and top.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Anchor {
+    pub(crate) page: usize,
+    pub(crate) x: Abs,
+    pub(crate) y: Abs,
+    /// A heading: text before it on its line (a number) belongs to it.
+    pub(crate) heading: bool,
+}
+
+/// For each of `ranges` (byte ranges into `source`), the text its text runs
+/// show and the style of its longest run.
+///
+/// The same source can show up more than once: a heading also appears in
+/// the table of contents and in running headers. With an `anchor` (where
+/// the element itself was laid out) only the text from there on counts;
+/// without one, the first appearance. Either way the text is one cluster of
+/// runs on consecutive lines. Runs apart on a line, or on the next line, are
+/// joined with a space; a word hyphenated across lines is joined back.
+pub(crate) fn texts(
+    pages: &[typst_layout::Page],
+    source: &Source,
+    ranges: &[(usize, usize)],
+    anchors: &[Option<Anchor>],
+) -> Vec<RangeText> {
+    // Runs inside each range, in reading order, with their page.
+    let mut found: Vec<Vec<(usize, &Drawn)>> = vec![Vec::new(); ranges.len()];
+    let (drawn, links): (Vec<Vec<Drawn>>, Vec<Vec<Bounds>>) = pages
+        .iter()
+        .map(|page| {
+            let (mut drawn, mut links) = (Vec::new(), Vec::new());
+            collect(&page.frame, Transform::identity(), source, &mut drawn, &mut None, &mut links);
+            (drawn, links)
+        })
+        .unzip();
+    for (page, items) in drawn.iter().enumerate() {
+        for item in items.iter().filter(|item| item.text.is_some()) {
+            let Some(range) = &item.range else { continue };
+            for (i, &(start, end)) in ranges.iter().enumerate() {
+                if range.start >= start && range.end <= end {
+                    found[i].push((page, item));
+                }
+            }
+        }
+    }
+    found
+        .iter()
+        .zip(anchors)
+        .zip(ranges)
+        .map(|((runs, anchor), &(start, end))| {
+            let first = match anchor {
+                Some(a) => runs.iter().position(|(page, d)| *page == a.page && d.bounds.max.y >= a.y - Abs::pt(1.0)),
+                None => (!runs.is_empty()).then_some(0),
+            };
+            let Some(first) = first else {
+                // A reference prints what its target gives (`Table 1`), so no
+                // run points at it; it is a link, though, covering that text.
+                return anchor.map(|a| linked_text(&drawn[a.page], &links[a.page], a)).unwrap_or_default();
+            };
+            // An element's own text can start with text from elsewhere on its
+            // line: a heading number a template prints (`counter(heading)`).
+            let mut line: Vec<(usize, &Drawn)> = Vec::new();
+            if let (Some(Anchor { heading: true, .. }), Some((page, _)), Some(head_run)) =
+                (anchor, runs.get(first), runs.get(first).and_then(|(_, d)| d.text.as_ref()))
+            {
+                let mut before: Vec<&Drawn> = drawn[*page]
+                    .iter()
+                    .filter(|d| !d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end))
+                    .filter(|d| {
+                        d.text.as_ref().is_some_and(|run| {
+                            (run.baseline - head_run.baseline).abs() < head_run.size * 0.3
+                                && run.end_x <= head_run.start_x + head_run.size * 0.2
+                        })
+                    })
+                    .collect();
+                before.sort_by(|a, b| {
+                    let x = |d: &&Drawn| d.text.as_ref().map_or(Abs::zero(), |r| r.start_x);
+                    x(a).to_pt().total_cmp(&x(b).to_pt())
+                });
+                // Only the runs right before the element, not the line's start (a list marker, say).
+                let mut kept = Vec::new();
+                let mut next_start = head_run.start_x;
+                for d in before.iter().rev() {
+                    let Some(run) = &d.text else { continue };
+                    if next_start - run.end_x > head_run.size * 1.5 {
+                        break;
+                    }
+                    next_start = run.start_x;
+                    kept.push((*page, *d));
+                }
+                kept.reverse();
+                line.extend(kept);
+            }
+            line.extend_from_slice(&runs[first..]);
+            join(&line)
+        })
+        .collect()
+}
+
+/// The text inside the link that starts where `anchor` is (a reference).
+fn linked_text(drawn: &[Drawn], links: &[Bounds], anchor: Anchor) -> RangeText {
+    let near = |a: Abs, b: Abs| (a - b).abs() < Abs::pt(1.5);
+    let Some(link) = links.iter().find(|l| near(l.min.x, anchor.x) && l.min.y <= anchor.y + Abs::pt(1.5) && l.max.y >= anchor.y - Abs::pt(1.5))
+    else {
+        return RangeText::default();
+    };
+    let inside: Vec<(usize, &Drawn)> = drawn
+        .iter()
+        .filter(|d| {
+            let (x, y) = ((d.bounds.min.x + d.bounds.max.x) / 2.0, (d.bounds.min.y + d.bounds.max.y) / 2.0);
+            d.text.is_some() && x >= link.min.x && x <= link.max.x && y >= link.min.y && y <= link.max.y
+        })
+        .map(|d| (0, d))
+        .collect();
+    join(&inside)
+}
+
+/// The text of the cluster of runs starting at `runs[0]`.
+fn join(runs: &[(usize, &Drawn)]) -> RangeText {
+    let mut text = String::new();
+    let mut style: Option<TextStyle> = None;
+    let mut longest = 0;
+    let mut prev: Option<(usize, &Drawn)> = None;
+    for &(page, item) in runs {
+        let Some(run) = &item.text else { continue };
+        if let Some((prev_page, Some(prev_run))) = prev.map(|(p, d)| (p, d.text.as_ref())) {
+            let size = prev_run.size.max(run.size);
+            let drop = run.baseline - prev_run.baseline;
+            let same_line = drop.abs() < size * 0.3;
+            let next_line = drop >= size * 0.3 && drop < size * 2.2;
+            if prev_page != page || !(same_line || next_line) {
+                break;
+            }
+            // Less than a space apart is one word (kerning, a style change).
+            if next_line || run.start_x - prev_run.end_x > size * 0.15 {
+                text.push(' ');
+            }
+        }
+        text.push_str(&run.text);
+        let length = run.text.trim().chars().count();
+        if length >= longest {
+            longest = length;
+            style = Some(run.style.clone());
+        }
+        prev = Some((page, item));
+    }
+    // A soft hyphen (with the line break after it) joins the word back.
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(" \u{ad} ", "").replace("\u{ad} ", "").replace('\u{ad}', "");
+    RangeText { text, style }
 }

@@ -7,7 +7,9 @@ use std::num::NonZeroUsize;
 
 use typst::WorldExt;
 use typst::diag::{self, SourceDiagnostic};
-use typst::introspection::PagedPosition;
+use typst::foundations::NativeElement;
+use typst::introspection::{Introspector, PagedPosition};
+use typst::model::{CiteElem, HeadingElem, RefElem};
 use typst::layout::{Abs, Point};
 use typst::syntax::{FileId, LinkedNode, Side, Source, SyntaxKind, VirtualRoot};
 use typst_layout::PagedDocument;
@@ -320,6 +322,51 @@ impl Engine {
             Some((document, source)) => crate::regions::regions(document.pages(), source, ranges, pad),
             None => vec![Vec::new(); ranges.len()],
         }
+    }
+
+    /// The text each of `ranges` (byte ranges into the project file `path`,
+    /// as it was for the last successful compile) produced in that compile's
+    /// document, with the style of its main run: a citation as the
+    /// bibliography style formats it, a heading with its number and font.
+    /// Empty for a range that showed no text, and all empty when nothing was
+    /// compiled yet.
+    pub fn texts(&self, path: &str, ranges: &[(usize, usize)]) -> Vec<crate::RangeText> {
+        let found = self.document.as_ref().zip(
+            crate::project_id(path).ok().and_then(|id| self.document_sources.get(&id)),
+        );
+        let Some((document, source)) = found else {
+            return vec![crate::RangeText::default(); ranges.len()];
+        };
+        // Where the headings and references themselves were laid out, so
+        // copies (a table of contents, running headers) don't count.
+        let introspector = document.introspector();
+        let mut placed: Vec<(std::ops::Range<usize>, crate::regions::Anchor)> = Vec::new();
+        for elem in [HeadingElem::ELEM, RefElem::ELEM, CiteElem::ELEM] {
+            for content in introspector.query(&elem.select()) {
+                let (Some(location), Some(range)) = (content.location(), source.find(content.span()).map(|n| n.range())) else {
+                    continue;
+                };
+                if content.span().id() != Some(source.id()) {
+                    continue;
+                }
+                if let Some(position) = introspector.position(location) {
+                    let anchor = crate::regions::Anchor {
+                        page: position.page.get() - 1,
+                        x: position.point.x,
+                        y: position.point.y,
+                        heading: elem == HeadingElem::ELEM,
+                    };
+                    placed.push((range, anchor));
+                }
+            }
+        }
+        let anchors: Vec<Option<crate::regions::Anchor>> = ranges
+            .iter()
+            .map(|&(start, end)| {
+                placed.iter().find(|(range, _)| range.start >= start && range.end <= end).map(|(_, anchor)| *anchor)
+            })
+            .collect();
+        crate::regions::texts(document.pages(), source, ranges, &anchors)
     }
 
     fn diagnostic(&self, diag: &SourceDiagnostic) -> Diagnostic {

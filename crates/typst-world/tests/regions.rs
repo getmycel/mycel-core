@@ -90,3 +90,80 @@ fn regions_should_be_empty_before_anything_compiled() {
 
     assert_eq!(engine.regions("/doc.typ", &[(0, 3)], 0.0), vec![Vec::new()]);
 }
+
+#[test]
+fn texts_should_give_a_heading_with_its_number() {
+    let doc = "#set heading(numbering: \"1.1\")\n= Intro\n\n== Background\n\nText.";
+    let engine = engine_with_doc(doc);
+
+    let texts = engine.texts("/doc.typ", &[range_of(doc, "= Intro"), range_of(doc, "== Background")]);
+
+    let shown: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(shown, ["1 Intro", "1.1 Background"]);
+}
+
+#[test]
+fn texts_should_give_a_citation_as_the_style_formats_it() {
+    let bib = "@book{knuth1984, author = {Knuth, Donald E.}, title = {The TeXbook}, year = {1984}}";
+    let doc = "As @knuth1984 shows.\n\n#bibliography(\"refs.bib\", style: \"apa\")";
+    let mut engine = Engine::new();
+    engine.world.set_file("/refs.bib", bib.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    let output = engine.compile();
+    assert!(output.ok, "{:?}", output.diagnostics);
+
+    let texts = engine.texts("/doc.typ", &[range_of(doc, "@knuth1984")]);
+
+    assert_eq!(texts[0].text, "(Knuth, 1984)");
+}
+
+#[test]
+fn texts_should_report_the_style_of_a_heading() {
+    let doc = "#show heading: set text(fill: rgb(\"#aa0000\"), size: 20pt)\n= Intro\n\nText.";
+    let engine = engine_with_doc(doc);
+
+    let style = engine.texts("/doc.typ", &[range_of(doc, "= Intro")])[0].style.clone().expect("a text run");
+
+    assert_eq!((style.size.round(), style.weight, style.color.as_deref()), (20.0, 700, Some("#aa0000")));
+}
+
+#[test]
+fn texts_should_skip_the_table_of_contents_copy_of_a_heading() {
+    let doc = "#set heading(numbering: \"1.\")\n#outline()\n\n= Intro\n\nText.";
+    let engine = engine_with_doc(doc);
+
+    let texts = engine.texts("/doc.typ", &[range_of(doc, "= Intro")]);
+
+    assert_eq!(texts[0].text, "1. Intro");
+}
+
+#[test]
+fn texts_should_join_a_word_hyphenated_across_lines() {
+    let doc = "#set par(justify: true)\n#set text(hyphenate: true, lang: \"en\")\n#block(width: 60pt)[Internationalization considerations]";
+    let engine = engine_with_doc(doc);
+
+    let text = &engine.texts("/doc.typ", &[(0, doc.len())])[0].text;
+
+    assert!(text.contains("Internationalization"), "{text}");
+}
+
+#[test]
+fn texts_should_include_a_number_a_show_rule_prints() {
+    let doc = "#set heading(numbering: \"1.1\")\n#show heading: it => block[#counter(heading).display() #h(0.5em) #it.body]\n= Intro\n\n== Background\n";
+    let engine = engine_with_doc(doc);
+
+    let texts = engine.texts("/doc.typ", &[range_of(doc, "== Background")]);
+
+    assert_eq!(texts[0].text, "1.1 Background");
+}
+
+#[test]
+fn texts_should_give_a_figure_reference_as_printed() {
+    let doc = "#figure(table(columns: 2)[a][b], caption: [Barriers]) <tab>\n\nAs @tab shows.";
+    let engine = engine_with_doc(doc);
+
+    let texts = engine.texts("/doc.typ", &[range_of(doc, "@tab")]);
+
+    assert_eq!(texts[0].text, "Table 1");
+}

@@ -50,7 +50,7 @@ pub enum WorldError {
 }
 
 pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, PagePoint, Severity};
-pub use regions::PageRect;
+pub use regions::{PageRect, RangeText, TextStyle};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
 pub use template::{TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
