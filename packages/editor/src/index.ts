@@ -11,3 +11,8 @@ export * from "./format";
 export * from "./typst-paste";
 export * from "./typst-code";
 export * from "./block-render";
+export * from "./raw-kind";
+export * from "./front-matter";
+export * from "./references";
+export * from "./reference-menu";
+export * from "./heading-look";

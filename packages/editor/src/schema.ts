@@ -18,6 +18,7 @@ import {
 } from "@tiptap/core";
 import { functionNodeView } from "./function-view";
 import { MycelImage, type ResolveImage } from "./image";
+import { rawDisplay } from "./raw-kind";
 import { openSelectedSource, sourceNodeView } from "./source-view";
 import Bold from "@tiptap/extension-bold";
 import Code from "@tiptap/extension-code";
@@ -163,7 +164,13 @@ export const RawTypst = Node.create({
     return ["pre", { "data-raw-typst": "" }, node.attrs.source];
   },
   addNodeView() {
-    return sourceNodeView({ attr: "source", inline: false, label: "Typst source", placeholder: "Empty Typst block" });
+    return sourceNodeView({
+      attr: "source",
+      inline: false,
+      label: "Typst source",
+      placeholder: "Empty Typst block",
+      describe: rawDisplay,
+    });
   },
 });
 

@@ -13,6 +13,8 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { Decoration } from "@tiptap/pm/view";
 import { type RenderCrop, blockRenderOf, cropsKey, renderElement } from "./block-render";
+import type { RawDisplay } from "./raw-kind";
+import { type ResolvedReference, referenceOf, referenceText } from "./references";
 
 /** How one atom type displays and edits its source. */
 export interface SourceViewOptions {
@@ -25,6 +27,11 @@ export interface SourceViewOptions {
   placeholder: string;
   /** Decorates the source for display, e.g. adds `$` delimiters. */
   display?: (source: string) => string;
+  /**
+   * A friendlier display for sources that draw nothing (see `rawDisplay`):
+   * comments as notes, imports as a "uses …" line. Used when there's no render.
+   */
+  describe?: (source: string) => RawDisplay | undefined;
 }
 
 /** Custom DOM event asking a source view to open its editor. */
@@ -52,6 +59,8 @@ class SourceView {
   private node: PmNode;
   /** The block's area of the page render, when the host has one. */
   private crops: readonly RenderCrop[] | undefined;
+  /** What an inline `@key` points at (see `References`). */
+  private reference: ResolvedReference | undefined;
 
   constructor(
     private readonly props: NodeViewRendererProps,
@@ -59,13 +68,18 @@ class SourceView {
   ) {
     this.node = props.node;
     this.crops = options.inline ? undefined : blockRenderOf(props.decorations);
+    this.reference = options.inline ? referenceOf(props.decorations) : undefined;
     const doc = document;
     this.dom = doc.createElement(options.inline ? "span" : "div");
     this.dom.dataset.sourceView = props.node.type.name;
     this.button = doc.createElement("button");
     this.button.type = "button";
     this.button.className = "source-display";
-    this.button.addEventListener("click", () => this.open());
+    this.button.addEventListener("click", (event) => {
+      // Ctrl/⌘-click on a reference jumps to its target (`References`) instead.
+      if ((event.ctrlKey || event.metaKey) && this.reference?.target?.path) return;
+      this.open();
+    });
     this.dom.append(this.button);
     this.dom.addEventListener(OPEN_SOURCE_EDITOR, () => this.open());
     this.render();
@@ -78,12 +92,28 @@ class SourceView {
   }
 
   private render() {
-    const { source, crops } = this;
+    const { source, crops, reference } = this;
+    const described = source && !crops ? this.options.describe?.(source) : undefined;
     if (source && crops) this.button.replaceChildren(renderElement(crops));
+    else if (reference) this.button.textContent = referenceText(reference);
+    else if (described) this.button.textContent = described.text;
     else this.button.textContent = source ? (this.options.display?.(source) ?? source) : this.options.placeholder;
     this.button.classList.toggle("has-render", Boolean(source && crops));
+    if (reference) this.button.dataset.kind = reference.target ? `ref-${reference.target.kind}` : "ref-unknown";
+    else if (described) this.button.dataset.kind = described.kind;
+    else delete this.button.dataset.kind;
+    this.button.title = reference
+      ? reference.target
+        ? `${reference.target.detail}${reference.target.path ? " (Ctrl/⌘-click to go there)" : ""}\n@${reference.key}`
+        : `Nothing is labelled ${reference.key}, and the bibliography has no such entry`
+      : "";
     this.button.classList.toggle("is-empty", !source);
-    this.button.setAttribute("aria-label", `${this.options.label}: ${source || "empty"}, edit`);
+    this.button.setAttribute(
+      "aria-label",
+      reference
+        ? `Reference to ${referenceText(reference)} (@${reference.key}), edit`
+        : `${this.options.label}: ${source || "empty"}, edit`,
+    );
   }
 
   private open() {
@@ -156,9 +186,13 @@ class SourceView {
   update(node: PmNode, decorations: readonly Decoration[]): boolean {
     if (node.type !== this.node.type) return false;
     const crops = this.options.inline ? undefined : blockRenderOf(decorations);
-    const changed = node !== this.node || cropsKey(crops) !== cropsKey(this.crops);
+    const reference = this.options.inline ? referenceOf(decorations) : undefined;
+    const refKey = (r: ResolvedReference | undefined) => (r ? `${referenceText(r)}|${r.target?.kind}|${r.target?.detail}` : "");
+    const changed =
+      node !== this.node || cropsKey(crops) !== cropsKey(this.crops) || refKey(reference) !== refKey(this.reference);
     this.node = node;
     this.crops = crops;
+    this.reference = reference;
     if (!this.field && changed) this.render();
     return true;
   }
