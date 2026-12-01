@@ -290,7 +290,8 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
       italic: false,
       heading: false,
       orderedList: false,
-      link: { openOnClick: false, autolink: false },
+      // `mycel://page/<id>` links to another page (see `page-links.ts`).
+      link: { openOnClick: false, autolink: false, protocols: ["mycel"] },
     }),
     MycelDocument,
     TypstHeading,

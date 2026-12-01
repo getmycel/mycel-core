@@ -7,18 +7,13 @@
  * It reports the same state shape as the block menu (`SlashMenuState`), so a
  * host can show both with one popup; each item removes the `@query` itself.
  */
-import { type Editor, Extension } from "@tiptap/core";
-import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
+import { Extension } from "@tiptap/core";
+import { type EditorState, PluginKey } from "@tiptap/pm/state";
 import { referenceTargets, type ReferenceTarget } from "./references";
-import type { SlashItem, SlashMenuState } from "./slash";
+import type { SlashItem } from "./slash";
+import { type TriggerMatch, type TriggerMenuOptions, textBeforeCaret, triggerMenuPlugin } from "./trigger-menu";
 
-interface PluginState {
-  open?: SlashMenuState;
-  /** Escape closes the menu while the query keeps growing from this text. */
-  dismissed?: string;
-}
-
-export const referenceMenuKey = new PluginKey<PluginState>("mycelReferenceMenu");
+export const referenceMenuKey = new PluginKey("mycelReferenceMenu");
 
 /** How many matches the menu lists. */
 const LIMIT = 30;
@@ -33,15 +28,12 @@ const KIND_LABEL: Record<ReferenceTarget["kind"], string> = {
 };
 
 /** The `@query` before a collapsed caret, if it starts a word. */
-function queryAt(state: EditorState): { text: string; from: number; to: number } | undefined {
-  const { selection } = state;
-  if (!selection.empty) return undefined;
-  const { $from } = selection;
-  if (!$from.parent.isTextblock || $from.parent.type.spec.code) return undefined;
-  const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 40), $from.parentOffset, undefined, "￼");
-  const match = /(?:^|[\s(])(@[\p{L}\p{N}_:.-]{0,30})$/u.exec(before);
+function queryAt(state: EditorState): TriggerMatch | undefined {
+  const before = textBeforeCaret(state, 40);
+  if (!before) return undefined;
+  const match = /(?:^|[\s(])(@[\p{L}\p{N}_:.-]{0,30})$/u.exec(before.text);
   if (!match) return undefined;
-  return { text: match[1], from: $from.pos - match[1].length, to: $from.pos };
+  return { text: match[1], query: match[1].slice(1), from: before.pos - match[1].length, to: before.pos };
 }
 
 /** Targets matching `query` (every word in the key, text, detail or kind). */
@@ -69,12 +61,7 @@ function item(target: ReferenceTarget, from: number, to: number): SlashItem {
 }
 
 /** Options of the reference menu extension. */
-export interface ReferenceMenuOptions {
-  /** Called whenever the menu opens, closes, filters or moves its highlight. */
-  onChange: (state: SlashMenuState | undefined) => void;
-  /** DOM id of the host's listbox (for `aria-controls`); items get `${listboxId}-${index}`. */
-  listboxId: string;
-}
+export type ReferenceMenuOptions = TriggerMenuOptions;
 
 /** The reference menu as a Tiptap extension; needs `References` for the bibliography. */
 export const ReferenceMenu = Extension.create<ReferenceMenuOptions>({
@@ -84,69 +71,13 @@ export const ReferenceMenu = Extension.create<ReferenceMenuOptions>({
   },
   addProseMirrorPlugins() {
     const { editor, options } = this;
-    let last: SlashMenuState | undefined;
-    const run = (target: Editor, open: SlashMenuState) => open.items[open.active]?.run(target);
     return [
-      new Plugin<PluginState>({
-        key: referenceMenuKey,
-        state: {
-          init: () => ({}),
-          apply(tr, prev, _old, state) {
-            const meta = tr.getMeta(referenceMenuKey) as { move?: number; dismiss?: boolean } | undefined;
-            const found = queryAt(state);
-            if (!found || !editor.isEditable) return {};
-            if (meta?.dismiss) return { dismissed: found.text };
-            if (prev.dismissed !== undefined && found.text.startsWith(prev.dismissed)) return { dismissed: prev.dismissed };
-            const query = found.text.slice(1);
-            // The editor's state isn't this one yet inside `apply`: read the targets from it.
-            const targets = filterReferences(query, referenceTargets(editor)).slice(0, LIMIT);
-            if (!targets.length) return {};
-            const items = targets.map((t) => item(t, found.from, found.to));
-            const before = prev.open?.query === query ? prev.open.active : 0;
-            const active = (before + (meta?.move ?? 0) + items.length) % items.length;
-            return { open: { query, items, active, from: found.from, to: found.to } };
-          },
-        },
-        view: () => ({
-          update(view) {
-            const open = referenceMenuKey.getState(view.state)?.open;
-            if (open !== last) {
-              last = open;
-              options.onChange(open);
-            }
-          },
-          destroy: () => options.onChange(undefined),
-        }),
-        props: {
-          handleKeyDown(view, event) {
-            const open = referenceMenuKey.getState(view.state)?.open;
-            if (!open || event.isComposing) return false;
-            const move = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-            if (move) {
-              view.dispatch(view.state.tr.setMeta(referenceMenuKey, { move }));
-              return true;
-            }
-            if (event.key === "Escape") {
-              view.dispatch(view.state.tr.setMeta(referenceMenuKey, { dismiss: true }));
-              return true;
-            }
-            if (event.key === "Enter" || event.key === "Tab") {
-              run(editor, open);
-              return true;
-            }
-            return false;
-          },
-          attributes(state): Record<string, string> {
-            const open = referenceMenuKey.getState(state)?.open;
-            if (!open) return {};
-            return {
-              "aria-expanded": "true",
-              "aria-controls": options.listboxId,
-              "aria-activedescendant": `${options.listboxId}-${open.active}`,
-            };
-          },
-        },
-      }),
+      // The editor's state isn't the new one yet while the menu updates: targets are read from the editor.
+      triggerMenuPlugin(referenceMenuKey, editor, options, queryAt, (found) =>
+        filterReferences(found.query, referenceTargets(editor))
+          .slice(0, LIMIT)
+          .map((t) => item(t, found.from, found.to)),
+      ),
     ];
   },
 });

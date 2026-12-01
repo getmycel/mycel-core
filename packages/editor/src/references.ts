@@ -218,8 +218,163 @@ const referenceKeyPlugin = new PluginKey<ReferenceState>("mycelReferences");
 /** Spec key of the decorations carrying a reference's target. */
 const SPEC = "mycelReference";
 
-function decorate(doc: PmNode, state: Pick<ReferenceState, "citations" | "rendered">): DecorationSet {
-  const labels = new Map(documentLabels(doc).map((t) => [t.key, t]));
+/** Where a reference is used: its textblock, with text around it to tell uses apart. */
+export interface ReferenceUse {
+  /** The textblock holding the reference (child indices from the root). */
+  path: number[];
+  /** Index among the textblock's references (as in `RenderedReference`). */
+  index: number;
+  /** The nearest heading before it, if any. */
+  section: string;
+  /** Text just before the reference, e.g. `…as shown in`. */
+  before: string;
+}
+
+/** Every `@key` reference in `doc`, by key, in document order. */
+export function referenceUses(doc: PmNode): Map<string, ReferenceUse[]> {
+  const uses = new Map<string, ReferenceUse[]>();
+  let section = "";
+  const walk = (node: PmNode, path: number[]) => {
+    let index = 0;
+    node.forEach((child, offset, i) => {
+      if (child.type.name === "heading") section = child.textContent.trim();
+      if (child.type.name === "rawInline") {
+        const ref = referenceKey(String(child.attrs.source ?? ""));
+        if (!ref) return;
+        // Other references and inline Typst before it read as their source (`@intro`), not as nothing.
+        const leaf = (n: PmNode) => (n.type.name === "rawInline" ? String(n.attrs.source ?? "") : " ");
+        const before = node.textBetween(Math.max(0, offset - 60), offset, " ", leaf).replace(/\s+/g, " ").trimStart();
+        const use = { path, index: index++, section, before: offset > 60 ? `…${before}` : before };
+        uses.set(ref.key, [...(uses.get(ref.key) ?? []), use]);
+      } else if (!child.isText && !child.isAtom) {
+        walk(child, [...path, i]);
+      }
+    });
+  };
+  walk(doc, []);
+  return uses;
+}
+
+/** The node at `path` (child indices from the root) and its position. */
+function nodeAt(doc: PmNode, path: readonly number[]): { node: PmNode; pos: number } | undefined {
+  let node = doc;
+  let pos = -1;
+  for (const index of path) {
+    if (index >= node.childCount) return undefined;
+    pos += 1;
+    for (let i = 0; i < index; i++) pos += node.child(i).nodeSize;
+    node = node.child(index);
+  }
+  return pos < 0 ? undefined : { node, pos };
+}
+
+/** Whether a block is the document's bibliography (`#bibliography(..)`). */
+function isBibliography(node: PmNode): boolean {
+  if (node.type.name === "functionBlock") return node.attrs.name === "bibliography";
+  if (node.type.name === "rawTypst") return /#bibliography\s*\(/.test(String(node.attrs.source ?? ""));
+  return false;
+}
+
+/** One use as a button that jumps to it. */
+function useButton(use: ReferenceUse, label: string, onJump: (path: number[]) => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "backlink";
+  button.textContent = label;
+  button.title = [use.section && `§ ${use.section}`, use.before && `${use.before} @…`].filter(Boolean).join("\n");
+  button.addEventListener("click", () => onJump(use.path));
+  return button;
+}
+
+/** A use's label in a list: its section and the text before it. */
+function useLabel(use: ReferenceUse): string {
+  const where = use.section ? `§ ${use.section}` : "";
+  const text = use.before ? `${use.before}` : "";
+  return [where, text].filter(Boolean).join(" — ") || "Reference";
+}
+
+/** `<details>` listing where a label is referenced. */
+function labelBacklinks(uses: readonly ReferenceUse[], onJump: (path: number[]) => void): HTMLElement {
+  const details = document.createElement("details");
+  details.className = "backlinks";
+  details.dataset.backlinks = "label";
+  details.contentEditable = "false";
+  const summary = document.createElement("summary");
+  summary.textContent = uses.length === 1 ? "Referenced once" : `Referenced ${uses.length} times`;
+  const list = document.createElement("ul");
+  for (const use of uses) {
+    const item = document.createElement("li");
+    item.append(useButton(use, useLabel(use), onJump));
+    list.append(item);
+  }
+  details.append(summary, list);
+  return details;
+}
+
+/** `<details>` listing each bibliography entry and where it is cited (uncited ones last). */
+function bibliographyBacklinks(
+  citations: ReadonlyMap<string, ReferenceTarget>,
+  uses: ReadonlyMap<string, readonly ReferenceUse[]>,
+  onJump: (path: number[]) => void,
+): HTMLElement {
+  const details = document.createElement("details");
+  details.className = "backlinks";
+  details.dataset.backlinks = "bibliography";
+  details.contentEditable = "false";
+  const cited = [...uses.keys()].filter((key) => citations.has(key));
+  const uncited = [...citations.keys()].filter((key) => !uses.has(key));
+  const summary = document.createElement("summary");
+  summary.textContent = `${cited.length} of ${citations.size} ${citations.size === 1 ? "source" : "sources"} cited`;
+  const list = document.createElement("ul");
+  for (const key of [...cited, ...uncited]) {
+    const target = citations.get(key);
+    if (!target) continue;
+    const item = document.createElement("li");
+    item.dataset.key = key;
+    const name = document.createElement("span");
+    name.className = "backlink-entry";
+    name.textContent = target.text;
+    name.title = [target.detail, `@${key}`].filter(Boolean).join("\n");
+    item.append(name);
+    const found = uses.get(key) ?? [];
+    if (!found.length) {
+      const none = document.createElement("span");
+      none.className = "backlink-none";
+      none.textContent = "not cited";
+      item.append(none);
+    }
+    // Several uses in one section are told apart by number: "Method", "Method (2)".
+    const perSection = new Map<string, number>();
+    for (const use of found) {
+      const n = (perSection.get(use.section) ?? 0) + 1;
+      perSection.set(use.section, n);
+      const label = use.section || "Before any heading";
+      item.append(useButton(use, n > 1 ? `${label} (${n})` : label, onJump));
+    }
+    list.append(item);
+  }
+  details.append(summary, list);
+  return details;
+}
+
+/** A widget showing backlinks at the end of a textblock, or right after another block. */
+function backlinksWidget(node: PmNode, pos: number, key: string, toDom: () => HTMLElement): Decoration {
+  const at = node.isTextblock ? pos + node.nodeSize - 1 : pos + node.nodeSize;
+  return Decoration.widget(at, toDom, {
+    key,
+    side: node.isTextblock ? 1 : -1,
+    ignoreSelection: true,
+    stopEvent: () => true,
+  });
+}
+
+function decorate(
+  doc: PmNode,
+  state: Pick<ReferenceState, "citations" | "rendered">,
+  onJump: (path: number[]) => void,
+): DecorationSet {
+  const labelList = documentLabels(doc);
+  const labels = new Map(labelList.map((t) => [t.key, t]));
   const decorations: Decoration[] = [];
   // Paths and per-textblock indexes, to match what the host reported.
   const walk = (node: PmNode, pos: number, path: number[]) => {
@@ -239,6 +394,28 @@ function decorate(doc: PmNode, state: Pick<ReferenceState, "citations" | "render
     });
   };
   walk(doc, 0, []);
+
+  // Backlinks: on each referenced label, where it is referenced; on the bibliography, where each entry is cited.
+  const uses = referenceUses(doc);
+  const shown = new Set<string>();
+  for (const target of labelList) {
+    const found = uses.get(target.key);
+    if (!found || !target.path || shown.has(target.path.join("."))) continue;
+    const block = nodeAt(doc, target.path);
+    if (!block) continue;
+    shown.add(target.path.join("."));
+    const key = `backlinks:${target.key}:${JSON.stringify(found)}`;
+    decorations.push(backlinksWidget(block.node, block.pos, key, () => labelBacklinks(found, onJump)));
+  }
+  if (state.citations.size) {
+    doc.descendants((node, pos) => {
+      if (!isBibliography(node)) return !node.isTextblock;
+      const cited = new Map([...uses].filter(([key]) => state.citations.has(key)));
+      const key = `bibliography:${[...state.citations.keys()].join(",")}:${JSON.stringify([...cited])}`;
+      decorations.push(backlinksWidget(node, pos, key, () => bibliographyBacklinks(state.citations, cited, onJump)));
+      return false;
+    });
+  }
   return DecorationSet.create(doc, decorations);
 }
 
@@ -285,7 +462,11 @@ export function referenceText(ref: ResolvedReference): string {
 
 /** Options of `References`. */
 export interface ReferencesOptions {
-  /** Ctrl/⌘-click on a reference to a label: show the labelled block. */
+  /**
+   * Show the block at `path`: Ctrl/⌘-click on a reference to a label, or a
+   * click on one of the places a label or source is referenced (the
+   * backlinks listed on labelled blocks and the bibliography).
+   */
   onJump: (path: number[]) => void;
 }
 
@@ -297,19 +478,20 @@ export const References = Extension.create<ReferencesOptions>({
   },
   addProseMirrorPlugins() {
     const { options } = this;
+    const jump = (path: number[]) => options.onJump(path);
     return [
       new Plugin<ReferenceState>({
         key: referenceKeyPlugin,
         state: {
           init: (_config, state) => {
             const empty = { citations: new Map(), rendered: new Map() };
-            return { ...empty, decorations: decorate(state.doc, empty) };
+            return { ...empty, decorations: decorate(state.doc, empty, jump) };
           },
           apply(tr, prev) {
             const meta = tr.getMeta(referenceKeyPlugin) as Partial<ReferenceState> | undefined;
             if (!meta && !tr.docChanged) return prev;
             const next = { citations: meta?.citations ?? prev.citations, rendered: meta?.rendered ?? prev.rendered };
-            return { ...next, decorations: decorate(tr.doc, next) };
+            return { ...next, decorations: decorate(tr.doc, next, jump) };
           },
         },
         props: {
