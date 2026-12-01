@@ -160,3 +160,57 @@ describe("page tree", () => {
     expect(ws.get("old")).toMatchObject({ kind: "page", parentId: null, starred: false, order: 5 });
   });
 });
+
+describe("library", () => {
+  const pkg = (version: string) => ({
+    spec: `@local/thesis:${version}`,
+    name: "thesis",
+    version,
+    description: "",
+    archive: `archive-${version}`,
+    thumbnail: `thumb-${version}`,
+    isTemplate: true,
+  });
+
+  test("should_list_packages_by_name_then_newest_version", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    ws.addPackage(pkg("0.9.0"));
+    ws.addPackage(pkg("0.10.0"));
+    expect(ws.packages().map((p) => p.version)).toEqual(["0.10.0", "0.9.0"]);
+  });
+
+  test("should_keep_library_assets_when_collecting", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    ws.addPackage(pkg("1.0.0"));
+    ws.addFont("font-key", "Aptos.ttf");
+    const used = await ws.usedAssets();
+    expect(["archive-1.0.0", "thumb-1.0.0", "font-key"].every((key) => used.has(key))).toBe(true);
+  });
+
+  test("should_release_assets_of_removed_entries", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    ws.addPackage(pkg("1.0.0"));
+    ws.addFont("font-key", "Aptos.ttf");
+    ws.removePackage("@local/thesis:1.0.0");
+    ws.removeFont("font-key");
+    expect((await ws.usedAssets()).size).toBe(0);
+  });
+
+  test("should_keep_a_fonts_first_name", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    ws.addFont("k", "Aptos.ttf");
+    ws.addFont("k", "copy.ttf");
+    expect(ws.fonts().map((f) => f.fileName)).toEqual(["Aptos.ttf"]);
+  });
+
+  test("should_tell_observers_about_library_changes", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    let calls = 0;
+    const stop = ws.observeLibrary(() => calls++);
+    ws.addFont("k", "Aptos.ttf");
+    ws.addPackage(pkg("1.0.0"));
+    stop();
+    ws.removeFont("k");
+    expect(calls).toBe(2);
+  });
+});

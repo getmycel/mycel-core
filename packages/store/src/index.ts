@@ -115,6 +115,36 @@ export interface OpenPage {
   close(): Promise<void>;
 }
 
+/**
+ * A Typst package in the workspace's library ("My templates"), usable as
+ * `@local/name:version` in every page. Its files are one `.tar.gz` asset,
+ * the form the engine loads packages in.
+ */
+export interface LibraryPackage {
+  /** `@local/name:version`. */
+  spec: string;
+  name: string;
+  version: string;
+  description: string;
+  /** Asset key of the package's `.tar.gz`. */
+  archive: string;
+  /** Asset key of the template thumbnail, if the package has one. */
+  thumbnail: string | null;
+  /** Whether it has a `[template]` section, so a page can start from it. */
+  isTemplate: boolean;
+  /** Milliseconds since the epoch. */
+  addedAt: number;
+}
+
+/** A font file in the workspace's library, loaded for every page. */
+export interface LibraryFont {
+  /** Asset key of the font file. */
+  key: string;
+  /** The file name it was added as, e.g. `Aptos-Bold.ttf`. */
+  fileName: string;
+  addedAt: number;
+}
+
 const INDEX = "mycel-index";
 
 /** Index entries written before folders existed lack the tree fields. */
@@ -145,6 +175,10 @@ export class Workspace {
      * Pages last opened before this existed have no entry yet.
      */
     private readonly assetRefs: Y.Map<string[]>,
+    /** `@local/name:version` → the package (see `LibraryPackage`). */
+    private readonly library: Y.Map<LibraryPackage>,
+    /** Font asset key → the font (see `LibraryFont`). */
+    private readonly fontLibrary: Y.Map<LibraryFont>,
     private readonly closeIndex: () => Promise<void>,
     private readonly now: () => number,
   ) {}
@@ -158,6 +192,8 @@ export class Workspace {
       index,
       index.getMap<PageMeta>("pages"),
       index.getMap<string[]>("assetRefs"),
+      index.getMap<LibraryPackage>("library"),
+      index.getMap<LibraryFont>("fonts"),
       close,
       now,
     );
@@ -221,6 +257,55 @@ export class Workspace {
     const handler = () => listener();
     this.pages.observe(handler);
     return () => this.pages.unobserve(handler);
+  }
+
+  /** The library's packages, by name then newest version first. */
+  packages(): LibraryPackage[] {
+    return [...this.library.values()].sort(
+      (a, b) => a.name.localeCompare(b.name) || b.version.localeCompare(a.version, undefined, { numeric: true }),
+    );
+  }
+
+  /** Add a package to the library, replacing one with the same spec. */
+  addPackage(pkg: Omit<LibraryPackage, "addedAt">): LibraryPackage {
+    const entry = { ...pkg, addedAt: this.now() };
+    this.library.set(pkg.spec, entry);
+    return entry;
+  }
+
+  /** Remove a package from the library (its bytes go with the next `collectAssets`). */
+  removePackage(spec: string): void {
+    this.library.delete(spec);
+  }
+
+  /** The library's fonts, by file name. */
+  fonts(): LibraryFont[] {
+    return [...this.fontLibrary.values()].sort((a, b) => a.fileName.localeCompare(b.fileName));
+  }
+
+  /** Add a font to the library (a font already there keeps its first name). */
+  addFont(key: string, fileName: string): LibraryFont {
+    const known = this.fontLibrary.get(key);
+    if (known) return known;
+    const entry = { key, fileName, addedAt: this.now() };
+    this.fontLibrary.set(key, entry);
+    return entry;
+  }
+
+  /** Remove a font from the library. */
+  removeFont(key: string): void {
+    this.fontLibrary.delete(key);
+  }
+
+  /** Call `listener` whenever the library's packages or fonts change; returns an unsubscribe function. */
+  observeLibrary(listener: () => void): () => void {
+    const handler = () => listener();
+    this.library.observe(handler);
+    this.fontLibrary.observe(handler);
+    return () => {
+      this.library.unobserve(handler);
+      this.fontLibrary.unobserve(handler);
+    };
   }
 
   /** Add an empty page (or folder) at the end of `parentId`'s children; returns its id. */
@@ -342,7 +427,7 @@ export class Workspace {
   }
 
   /**
-   * Every asset key some page's files refer to. Pages without a recorded
+   * Every asset key some page's files or the library refer to. Pages without a recorded
    * entry (last opened before entries existed) are loaded once to make one.
    */
   async usedAssets(): Promise<Set<string>> {
@@ -354,6 +439,11 @@ export class Workspace {
     for (const [id, keys] of this.assetRefs) {
       if (this.pages.get(id)?.kind === "page") for (const key of keys) used.add(key);
     }
+    for (const pkg of this.library.values()) {
+      used.add(pkg.archive);
+      if (pkg.thumbnail) used.add(pkg.thumbnail);
+    }
+    for (const font of this.fontLibrary.values()) used.add(font.key);
     return used;
   }
 
