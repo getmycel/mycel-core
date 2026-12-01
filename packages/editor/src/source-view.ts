@@ -2,7 +2,8 @@
  * Editable node views for the "source" atoms: math (`src`) and raw Typst
  * (`source`). Framework-free DOM, so any host (Vue, plain, tests) can use them.
  *
- * The node shows its source as a button; clicking it, or pressing Enter while
+ * The node shows its source as a button (a block shows its rendering instead
+ * once the host has one, see `BlockRenders`); clicking it, or pressing Enter while
  * the node is selected, swaps in a textarea. Escape cancels, blur or Mod-Enter
  * commits (inline: Enter commits too). Committing an empty inline node
  * deletes it.
@@ -10,6 +11,8 @@
 import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import type { Decoration } from "@tiptap/pm/view";
+import { type RenderCrop, blockRenderOf, cropsKey, renderElement } from "./block-render";
 
 /** How one atom type displays and edits its source. */
 export interface SourceViewOptions {
@@ -47,12 +50,15 @@ class SourceView {
   private readonly button: HTMLButtonElement;
   private field: HTMLTextAreaElement | undefined;
   private node: PmNode;
+  /** The block's area of the page render, when the host has one. */
+  private crops: readonly RenderCrop[] | undefined;
 
   constructor(
     private readonly props: NodeViewRendererProps,
     private readonly options: SourceViewOptions,
   ) {
     this.node = props.node;
+    this.crops = options.inline ? undefined : blockRenderOf(props.decorations);
     const doc = document;
     this.dom = doc.createElement(options.inline ? "span" : "div");
     this.dom.dataset.sourceView = props.node.type.name;
@@ -72,10 +78,10 @@ class SourceView {
   }
 
   private render() {
-    const { source } = this;
-    this.button.textContent = source
-      ? (this.options.display?.(source) ?? source)
-      : this.options.placeholder;
+    const { source, crops } = this;
+    if (source && crops) this.button.replaceChildren(renderElement(crops));
+    else this.button.textContent = source ? (this.options.display?.(source) ?? source) : this.options.placeholder;
+    this.button.classList.toggle("has-render", Boolean(source && crops));
     this.button.classList.toggle("is-empty", !source);
     this.button.setAttribute("aria-label", `${this.options.label}: ${source || "empty"}, edit`);
   }
@@ -147,10 +153,13 @@ class SourceView {
     editor.view.focus();
   }
 
-  update(node: PmNode): boolean {
+  update(node: PmNode, decorations: readonly Decoration[]): boolean {
     if (node.type !== this.node.type) return false;
+    const crops = this.options.inline ? undefined : blockRenderOf(decorations);
+    const changed = node !== this.node || cropsKey(crops) !== cropsKey(this.crops);
     this.node = node;
-    if (!this.field) this.render();
+    this.crops = crops;
+    if (!this.field && changed) this.render();
     return true;
   }
 

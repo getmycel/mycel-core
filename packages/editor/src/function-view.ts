@@ -1,10 +1,13 @@
 /**
  * Node view for `functionBlock`: a header showing the call (`#name(args)`)
  * that opens a small form to edit the function name and its arguments, and
- * the editable body below. Framework-free DOM.
+ * the editable body below. A call without a body shows its rendering in the
+ * header once the host has one (see `BlockRenders`). Framework-free DOM.
  */
 import type { NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
+import type { Decoration } from "@tiptap/pm/view";
+import { type RenderCrop, blockRenderOf, cropsKey, renderElement } from "./block-render";
 
 /** One argument; `name` is `null` for a positional argument. `value` is Typst code. */
 export interface FunctionArg {
@@ -34,9 +37,12 @@ class FunctionView {
   private readonly button: HTMLButtonElement;
   private form: HTMLFormElement | undefined;
   private node: PmNode;
+  /** The call's area of the page render, when the host has one. */
+  private crops: readonly RenderCrop[] | undefined;
 
   constructor(private readonly props: NodeViewRendererProps) {
     this.node = props.node;
+    this.crops = blockRenderOf(props.decorations);
     this.dom = document.createElement("section");
     this.header = document.createElement("div");
     this.header.className = "function-header";
@@ -60,7 +66,12 @@ class FunctionView {
   private render() {
     const name = String(this.node.attrs.name ?? "");
     this.dom.dataset.functionBlock = name;
-    this.button.textContent = formatCall(name, this.args);
+    // A body is edited in place, so only body-less calls show their rendering.
+    const crops = this.node.attrs.hasBody ? undefined : this.crops;
+    if (crops) this.button.replaceChildren(renderElement(crops));
+    else this.button.textContent = formatCall(name, this.args);
+    this.button.classList.toggle("has-render", Boolean(crops));
+    this.button.title = crops ? formatCall(name, this.args) : "";
     this.button.setAttribute("aria-label", `Function ${name || "unnamed"}, edit arguments`);
     this.contentDOM.hidden = !this.node.attrs.hasBody && this.node.childCount === 0;
   }
@@ -122,10 +133,13 @@ class FunctionView {
     this.render();
   }
 
-  update(node: PmNode): boolean {
+  update(node: PmNode, decorations: readonly Decoration[]): boolean {
     if (node.type !== this.node.type) return false;
+    const crops = blockRenderOf(decorations);
+    const changed = node !== this.node || cropsKey(crops) !== cropsKey(this.crops);
     this.node = node;
-    if (!this.form) this.render();
+    this.crops = crops;
+    if (!this.form && changed) this.render();
     return true;
   }
 
