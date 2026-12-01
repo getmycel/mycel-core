@@ -12,6 +12,7 @@ import {
   blocksToTypst,
   cachedPackages,
   cursorOffset,
+  directFetcher,
   sourceOffsetFromText,
   templateCatalog,
   withFontStore,
@@ -374,6 +375,48 @@ describe("block conversion", () => {
 
   test("invalid documents throw", async () => {
     expect(() => blocksToTypst({ type: "doc", content: [{ type: "nope" }] })).toThrow(/unknown node type/);
+  });
+});
+
+describe("directFetcher", () => {
+  test("retries a resource fetch that fails at first", async () => {
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("Load failed");
+      return new Response('{"stars":42}', {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    try {
+      const response = await directFetcher.resource("http", {
+        url: "https://api.example.com/repo",
+        method: "GET",
+      });
+      expect(calls).toBe(2);
+      expect(response).toMatchObject({ status: "ok", code: 200 });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test("doesn't retry a non-idempotent request", async () => {
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      throw new TypeError("Load failed");
+    }) as unknown as typeof fetch;
+    try {
+      await expect(
+        directFetcher.resource("http", { url: "https://api.example.com/repo", method: "POST" }),
+      ).rejects.toThrow("couldn't fetch https://api.example.com/repo");
+      expect(calls).toBe(1);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
 

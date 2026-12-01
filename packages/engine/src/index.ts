@@ -629,12 +629,36 @@ export function withFontStore(inner: Fetcher, base: string): Fetcher {
   };
 }
 
-/** A fetcher that talks to Typst Universe and the network directly (dev/demo only). */
+/**
+ * `fetch` with a few retries for network failures. A resource that failed to
+ * load stays in the engine's cache until the app restarts, so a startup
+ * hiccup (the network isn't ready yet) or a dropped connection shouldn't be
+ * final. Only idempotent methods are retried.
+ */
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit = {},
+  delays = [250, 750, 1500],
+): Promise<Response> {
+  const method = String(init.method ?? "GET").toUpperCase();
+  const retryable = method === "GET" || method === "HEAD";
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      const aborted = (error as { name?: string } | null)?.name === "AbortError";
+      if (!retryable || aborted || attempt >= delays.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
+/** A fetcher that talks to Typst Universe and the network directly (the desktop app's fetcher). */
 export const directFetcher: Fetcher = {
   async package(spec) {
     let response: Response;
     try {
-      response = await fetch(universeUrl(spec));
+      response = await fetchWithRetry(universeUrl(spec));
     } catch (error) {
       // A network failure, most often being offline with the package not cached yet.
       const offline = globalThis.navigator?.onLine === false;
@@ -650,10 +674,16 @@ export const directFetcher: Fetcher = {
   async resource(kind, descriptor) {
     if (kind !== "http") return { status: "error", message: `unsupported resource kind: ${kind}` };
     const url = String(descriptor.url);
-    const response = await fetch(url, {
-      method: String(descriptor.method ?? "GET"),
-      headers: (descriptor.headers ?? {}) as Record<string, string>,
-    });
+    let response: Response;
+    try {
+      response = await fetchWithRetry(url, {
+        method: String(descriptor.method ?? "GET"),
+        headers: (descriptor.headers ?? {}) as Record<string, string>,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`couldn't fetch ${url}: ${reason}`);
+    }
     return {
       status: "ok",
       code: response.status,

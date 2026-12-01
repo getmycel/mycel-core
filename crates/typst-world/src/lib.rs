@@ -152,6 +152,10 @@ impl MycelWorld {
 
     /// Replace the text of `/main.typ`.
     pub fn set_main(&mut self, text: &str) {
+        // A failed fetch is often transient (the network wasn't ready yet);
+        // retry it the next time a document is set instead of leaving the
+        // document broken until the engine is recreated.
+        self.clear_failed_resources();
         let id = self.main;
         self.set_source_at(id, text);
     }
@@ -302,6 +306,14 @@ impl MycelWorld {
     /// Forget all cached resources (e.g. the user pressed "refresh").
     pub fn clear_resources(&mut self) {
         self.resources.clear();
+    }
+
+    /// Forget resources whose fetch failed, so the next compile asks for them
+    /// again. A network failure can be transient, and keeping it would leave
+    /// the document showing the error until the engine is recreated.
+    pub fn clear_failed_resources(&mut self) {
+        self.resources
+            .retain(|_, response| matches!(response, ResourceResponse::Ok { .. }));
     }
 
     /// Set a context file served at `@mycel/sdk` `/ctx/<name>`.

@@ -100,6 +100,25 @@ fn errors_are_visible_to_the_document() {
 }
 
 #[test]
+fn failed_resources_are_retried_after_setting_the_document() {
+    let mut engine = Engine::new();
+    engine.world.set_main(REPO_DOC);
+    let (kind, key, _) = resource_request(&engine.compile().requests);
+    engine.world.resolve_resource(&kind, &key, ResourceResponse::Error { message: "boom".into() });
+    assert_eq!(engine.compile().requests, [], "the error is cached for this render");
+
+    // A new document (a reload or a page switch) asks again.
+    engine.world.set_main(REPO_DOC);
+    let (kind, key, _) = resource_request(&engine.compile().requests);
+
+    // Success stays cached: the next document doesn't ask again.
+    engine.world.resolve_resource(&kind, &key, ok_json(r#"{"stars": 42}"#));
+    assert_eq!(engine.compile().requests, []);
+    engine.world.set_main(REPO_DOC);
+    assert_eq!(engine.compile().requests, []);
+}
+
+#[test]
 fn request_bytes_feeds_images() {
     let mut engine = Engine::new();
     engine.world.set_main(
