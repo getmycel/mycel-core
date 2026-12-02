@@ -19,6 +19,7 @@ import {
   initEngine,
   locateDiagnostics,
   typstToBlocks,
+  highlightTypst,
 } from "../src/index";
 
 const fontsDir = join(import.meta.dir, "../fonts");
@@ -487,5 +488,17 @@ describe("cursorOffset", () => {
 
   test("is undefined when no span is on the path", () => {
     expect(cursorOffset(spans, source, [5, 0], "x")).toBeUndefined();
+  });
+});
+
+describe("highlightTypst", () => {
+  test("marks calls and strings with Typst's own classes", () => {
+    const html = highlightTypst('#figure(caption: [A], "x")');
+    expect(html).toContain('<span class="typ-func">figure</span>');
+    expect(html).toContain('<span class="typ-str">&quot;x&quot;</span>');
+  });
+
+  test("reads math when asked", () => {
+    expect(highlightTypst("x^2", true)).toContain("typ-math-op");
   });
 });

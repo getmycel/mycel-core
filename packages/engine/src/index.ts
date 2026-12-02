@@ -9,6 +9,7 @@ import init, {
   WasmEngine,
   blocksToTypst as wasmBlocksToTypst,
   typstToBlocks as wasmTypstToBlocks,
+  highlightTypst as wasmHighlightTypst,
 } from "../pkg/mycel_engine_wasm.js";
 
 export type Severity = "error" | "warning";
@@ -335,6 +336,15 @@ export function blocksToTypst(doc: BlockDoc): Serialized {
   return JSON.parse(wasmBlocksToTypst(JSON.stringify(doc)));
 }
 
+/**
+ * Typst `source` as highlighted HTML: a `<code>` with the text escaped and
+ * tokens in `<span class="typ-…">` (Typst's own highlighter). `math` reads
+ * the source as the inside of an equation.
+ */
+export function highlightTypst(source: string, math = false): string {
+  return wasmHighlightTypst(source, math);
+}
+
 /** Import Typst source as a block document. */
 export function typstToBlocks(source: string): BlockDoc {
   return JSON.parse(wasmTypstToBlocks(source));
@@ -395,6 +405,8 @@ export interface EngineCore {
   pdf(): Promise<Uint8Array>;
   blocksToTypst(doc: BlockDoc): Promise<Serialized>;
   typstToBlocks(source: string): Promise<BlockDoc>;
+  /** See `highlightTypst`. */
+  highlight(source: string, math: boolean): Promise<string>;
 }
 
 /** The WebAssembly engine as an `EngineCore`. Call `initEngine` first. */
@@ -428,6 +440,7 @@ export function wasmCore(): EngineCore {
     pdf: async () => inner.pdf(),
     blocksToTypst: async (doc) => blocksToTypst(doc),
     typstToBlocks: async (source) => typstToBlocks(source),
+    highlight: async (source, math) => highlightTypst(source, math),
   };
 }
 
@@ -510,6 +523,11 @@ export class MycelEngine {
   /** Serialize a block document to Typst (with block spans). */
   blocksToTypst(doc: BlockDoc): Promise<Serialized> {
     return this.core.blocksToTypst(doc);
+  }
+
+  /** See `highlightTypst`. */
+  highlight(source: string, math = false): Promise<string> {
+    return this.core.highlight(source, math);
   }
 
   /** Import Typst source as a block document. */

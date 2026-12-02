@@ -12,10 +12,12 @@
 //! trips therefore preserve *meaning*, with a few normalizations (empty
 //! paragraphs are dropped, whitespace is collapsed the way Typst collapses it).
 
+mod highlight;
 mod import;
 mod model;
 mod serialize;
 
+pub use highlight::highlight_html;
 pub use import::from_typst;
 pub use model::{FnArg, Mark, Node, Template, kind, mark};
 pub use serialize::{BlockSpan, SerializeError, Serialized, to_typst};

@@ -227,6 +227,14 @@ pub fn typst_to_blocks(source: &str) -> Result<String, JsError> {
     serde_json::to_string(&mycel_doc_model::from_typst(source)).map_err(js_error)
 }
 
+/// Typst `source` as highlighted HTML (`<code>` with `typ-…` spans); `math`
+/// reads it as the inside of an equation.
+#[wasm_bindgen(js_name = highlightTypst)]
+#[must_use]
+pub fn highlight_typst(source: &str, math: bool) -> String {
+    mycel_doc_model::highlight_html(source, math)
+}
+
 fn js_error(error: impl std::fmt::Display) -> JsError {
     JsError::new(&error.to_string())
 }

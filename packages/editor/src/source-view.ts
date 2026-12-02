@@ -12,7 +12,7 @@
  * source goes into the document shortly after each pause in typing, so the
  * rendering follows the edit. Escape puts the original source back.
  */
-import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
+import { type Editor, Extension, type NodeViewRenderer, type NodeViewRendererProps } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { Decoration } from "@tiptap/pm/view";
@@ -44,6 +44,74 @@ export const OPEN_SOURCE_EDITOR = "mycel:edit-source";
 /** How long typing pauses before a block's source goes into the document (and recompiles). */
 const LIVE_DELAY = 300;
 
+/** Options of `SourceHighlight`. */
+export interface SourceHighlightOptions {
+  /**
+   * Typst source as highlighted HTML (escaped text, `typ-…` spans, as
+   * `typst_syntax::highlight_html` writes it); `math` for an equation's
+   * inside. `null` (the default) leaves the source fields plain.
+   */
+  highlight: ((source: string, math: boolean) => Promise<string | null>) | null;
+}
+
+/**
+ * Syntax highlighting in the source fields: a highlighted copy of the text
+ * sits under a transparent textarea, so caret, selection and editing stay
+ * the browser's own. The host supplies the highlighter (Typst's grammar, in
+ * the engine).
+ */
+export const SourceHighlight = Extension.create<SourceHighlightOptions>({
+  name: "mycelSourceHighlight",
+  addOptions() {
+    return { highlight: null };
+  },
+});
+
+function highlighterOf(editor: Editor): SourceHighlightOptions["highlight"] {
+  const extension = editor.extensionManager.extensions.find((e) => e.name === SourceHighlight.name);
+  return (extension?.options as SourceHighlightOptions | undefined)?.highlight ?? null;
+}
+
+/**
+ * Wraps `field` with a highlighted copy of its text underneath (when the
+ * editor has a highlighter): the textarea's own text is transparent, the copy
+ * shows the colours. Returns the element to insert in place of the field.
+ */
+function withHighlight(field: HTMLTextAreaElement, editor: Editor, math: boolean, inline: boolean): HTMLElement {
+  const highlight = highlighterOf(editor);
+  if (!highlight) return field;
+  const box = document.createElement(inline ? "span" : "div");
+  box.className = "source-editor";
+  const copy = document.createElement("pre");
+  copy.className = "source-highlight";
+  copy.setAttribute("aria-hidden", "true");
+  field.classList.add("is-highlighted");
+  box.append(copy, field);
+  let latest = 0;
+  // A final newline in a textarea makes an empty last line; a `pre` needs a character there.
+  const tail = () => (field.value.endsWith("\n") || !field.value ? " " : "");
+  const refresh = () => {
+    copy.textContent = field.value + tail();
+    const asked = ++latest;
+    void highlight(field.value, math).then(
+      (html) => {
+        if (html === null || asked !== latest || !field.isConnected) return;
+        copy.innerHTML = html;
+        copy.append(tail());
+        copy.scrollTop = field.scrollTop;
+      },
+      () => {},
+    );
+  };
+  field.addEventListener("input", refresh);
+  field.addEventListener("scroll", () => {
+    copy.scrollTop = field.scrollTop;
+    copy.scrollLeft = field.scrollLeft;
+  });
+  refresh();
+  return box;
+}
+
 /** Builds a node view renderer for one source atom type. */
 export function sourceNodeView(options: SourceViewOptions): NodeViewRenderer {
   return (props) => new SourceView(props, options);
@@ -63,6 +131,8 @@ class SourceView {
   readonly dom: HTMLElement;
   private readonly button: HTMLButtonElement;
   private field: HTMLTextAreaElement | undefined;
+  /** What was inserted for the field: the field itself, or it with its highlighted copy. */
+  private fieldBox: HTMLElement | undefined;
   private node: PmNode;
   /** The block's area of the page render, when the host has one. */
   private crops: readonly RenderCrop[] | undefined;
@@ -158,7 +228,8 @@ class SourceView {
     this.button.hidden = !keepRender;
     this.button.tabIndex = keepRender ? -1 : 0;
     this.dom.classList.toggle("is-editing", true);
-    this.dom.append(field);
+    this.fieldBox = withHighlight(field, this.props.editor, this.options.attr === "src", this.options.inline);
+    this.dom.append(this.fieldBox);
     field.focus();
     field.select();
   }
@@ -203,7 +274,8 @@ class SourceView {
     clearTimeout(this.liveTimer);
     this.liveTimer = undefined;
     this.field = undefined;
-    field.remove();
+    (this.fieldBox ?? field).remove();
+    this.fieldBox = undefined;
     this.button.hidden = false;
     this.button.tabIndex = 0;
     this.dom.classList.remove("is-editing");
