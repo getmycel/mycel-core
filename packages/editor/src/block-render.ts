@@ -109,6 +109,34 @@ export function renderElement(crops: readonly RenderCrop[]): HTMLElement {
   return root;
 }
 
+/** The latest swap asked for per container; older ones are dropped. */
+const swaps = new WeakMap<HTMLElement, number>();
+
+/**
+ * Shows `crops` in `target` without a flash. A crop is a slice of its page's
+ * image, so typing anywhere on that page gives the block a new image URL
+ * even when the block looks the same; swapping the `<img>` at once would show
+ * it blank while the new image decodes. Instead the new rendering is built
+ * off-screen, decoded, then swapped in (the first rendering goes in at once).
+ * A swap is dropped if a newer one was asked for, or if something else
+ * replaced the target's content meanwhile (the user opened the source).
+ */
+export function showRender(target: HTMLElement, crops: readonly RenderCrop[]): void {
+  const next = renderElement(crops);
+  const current = target.querySelector(":scope > .block-render");
+  const ticket = (swaps.get(target) ?? 0) + 1;
+  swaps.set(target, ticket);
+  if (!current) {
+    target.replaceChildren(next);
+    return;
+  }
+  const decoded = [...next.querySelectorAll("img")].map((img) => img.decode().catch(() => undefined));
+  void Promise.all(decoded).then(() => {
+    if (swaps.get(target) !== ticket || current.parentNode !== target) return;
+    target.replaceChildren(next);
+  });
+}
+
 /** Keeps the renders set with `setBlockRenders` on their blocks. */
 export const BlockRenders = Extension.create({
   name: "blockRenders",

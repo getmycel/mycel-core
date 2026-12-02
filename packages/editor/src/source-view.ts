@@ -16,7 +16,7 @@ import { type Editor, Extension, type NodeViewRenderer, type NodeViewRendererPro
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { Decoration } from "@tiptap/pm/view";
-import { type RenderCrop, blockRenderOf, cropsKey, renderElement } from "./block-render";
+import { type RenderCrop, blockRenderOf, cropsKey, showRender } from "./block-render";
 import type { RawDisplay } from "./raw-kind";
 import { type ResolvedReference, referenceOf, referenceText } from "./references";
 
@@ -179,7 +179,7 @@ class SourceView {
   private render() {
     const { source, crops, reference } = this;
     const described = source && !crops ? this.options.describe?.(source) : undefined;
-    if (source && crops) this.button.replaceChildren(renderElement(crops));
+    if (source && crops) showRender(this.button, crops);
     else if (reference) this.button.textContent = referenceText(reference);
     else if (described) this.button.textContent = described.text;
     else this.button.textContent = source ? (this.options.display?.(source) ?? source) : this.options.placeholder;
@@ -332,7 +332,7 @@ class SourceView {
     if (!this.field && changed) this.render();
     // While editing, the rendering above the source follows the live updates.
     else if (this.field && cropsChanged && crops && !this.options.inline) {
-      this.button.replaceChildren(renderElement(crops));
+      showRender(this.button, crops);
       this.button.classList.add("has-render");
       this.button.hidden = false;
       this.button.tabIndex = -1;

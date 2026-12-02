@@ -12,7 +12,7 @@ import type { NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { NodeSelection } from "@tiptap/pm/state";
 import type { Decoration } from "@tiptap/pm/view";
-import { type RenderCrop, blockRenderOf, cropsKey, renderElement } from "./block-render";
+import { type RenderCrop, blockRenderOf, cropsKey, showRender } from "./block-render";
 import { OPEN_SOURCE_EDITOR } from "./source-view";
 
 /** One argument; `name` is `null` for a positional argument. `value` is Typst code. */
@@ -89,7 +89,7 @@ class FunctionView {
     this.dom.dataset.functionBlock = name;
     // A body is edited in place, so only body-less calls show their rendering.
     const crops = this.node.attrs.hasBody ? undefined : this.crops;
-    if (crops) this.button.replaceChildren(renderElement(crops));
+    if (crops) showRender(this.button, crops);
     else this.button.textContent = formatCall(name, this.args);
     this.button.classList.toggle("has-render", Boolean(crops));
     this.button.title = crops ? formatCall(name, this.args) : "";
