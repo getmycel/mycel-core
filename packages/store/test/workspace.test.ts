@@ -331,3 +331,26 @@ describe("plugins and allowed hosts", () => {
     expect(changes).toBe(3);
   });
 });
+
+describe("open files", () => {
+  test("should_keep_file_pages_out_of_the_tree_recent_and_starred", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const page = ws.create("Notes");
+    const file = ws.create("Thesis");
+    ws.setStarred(file, true);
+    ws.setFile(file, "/home/me/thesis.mycel");
+    expect(ws.children(null).map((p) => p.id)).toEqual([page]);
+    expect(ws.recent().map((p) => p.id)).toEqual([page]);
+    expect(ws.starred()).toEqual([]);
+    expect(ws.openFiles().map((p) => p.file)).toEqual(["/home/me/thesis.mycel"]);
+  });
+
+  test("should_bring_a_page_back_into_the_tree_when_its_file_is_cleared", async () => {
+    const ws = await Workspace.open(memoryStorage(), clock());
+    const id = ws.create("Thesis");
+    ws.setFile(id, "/home/me/thesis.typ");
+    ws.setFile(id, null);
+    expect(ws.children(null).map((p) => p.id)).toEqual([id]);
+    expect(ws.openFiles()).toEqual([]);
+  });
+});

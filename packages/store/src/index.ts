@@ -129,6 +129,13 @@ export interface PageMeta {
   title: string;
   /** `manual` once the user renamed the page; `auto` titles follow the document. */
   titleSource: "auto" | "manual";
+  /**
+   * The file on disk this page is the working copy of (a `.mycel` or `.typ`
+   * opened in the desktop app), or `null` for a page that lives in the
+   * workspace. File pages aren't part of the page tree: they are listed as
+   * open files, and closing one never touches the file.
+   */
+  file: string | null;
   /** Milliseconds since the epoch. */
   createdAt: number;
   updatedAt: number;
@@ -218,6 +225,7 @@ function normalize(meta: Partial<PageMeta> & { id: string }): PageMeta {
     starred: false,
     title: "Untitled",
     titleSource: "auto",
+    file: null,
     createdAt: 0,
     updatedAt: 0,
     ...meta,
@@ -286,24 +294,24 @@ export class Workspace {
     return meta && normalize(meta);
   }
 
-  /** The children of `parentId` (`null`: the top level), in order. */
+  /** The children of `parentId` (`null`: the top level), in order; open files aren't in the tree. */
   children(parentId: string | null): PageMeta[] {
     return this.list()
-      .filter((p) => p.parentId === parentId)
+      .filter((p) => p.parentId === parentId && !p.file)
       .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
   }
 
-  /** The pages (not folders) edited most recently. */
+  /** The workspace pages (not folders, not open files) edited most recently. */
   recent(limit = 5): PageMeta[] {
     return this.list()
-      .filter((p) => p.kind === "page")
+      .filter((p) => p.kind === "page" && !p.file)
       .slice(0, limit);
   }
 
   /** Starred pages and folders, in tree order of their titles. */
   starred(): PageMeta[] {
     return this.list()
-      .filter((p) => p.starred)
+      .filter((p) => p.starred && !p.file)
       .sort((a, b) => a.title.localeCompare(b.title));
   }
 
@@ -471,7 +479,7 @@ export class Workspace {
     const order = (siblings.at(-1)?.order ?? 0) + 1;
     // A folder's name is always the user's; pages start with titles from content.
     const titleSource = kind === "folder" ? "manual" : "auto";
-    this.pages.set(id, { id, kind, parentId, order, starred: false, title, titleSource, createdAt: at, updatedAt: at });
+    this.pages.set(id, { id, kind, parentId, order, starred: false, title, titleSource, file: null, createdAt: at, updatedAt: at });
     return id;
   }
 
@@ -496,6 +504,20 @@ export class Workspace {
     else order = (siblings[index - 1].order + siblings[index].order) / 2;
     this.pages.set(id, { ...meta, parentId, order });
     return true;
+  }
+
+  /** The pages that are working copies of files on disk, by file name. */
+  openFiles(): PageMeta[] {
+    const name = (p: PageMeta) => (p.file ?? "").slice((p.file ?? "").lastIndexOf("/") + 1);
+    return this.list()
+      .filter((p) => p.file)
+      .sort((a, b) => name(a).localeCompare(name(b)));
+  }
+
+  /** Make a page the working copy of the file at `path` (it leaves the tree), or a workspace page again (`null`). */
+  setFile(id: string, path: string | null): void {
+    const meta = this.get(id);
+    if (meta && meta.file !== path) this.pages.set(id, { ...meta, file: path });
   }
 
   setStarred(id: string, starred: boolean): void {
