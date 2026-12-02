@@ -5,6 +5,7 @@
 //! engine host asks for them after every compile.
 //!
 //!     cargo run -p mycel-world --release --example profile -- [blocks] [runs]
+//!     (add `--features system-fonts` to register the system fonts like the desktop app)
 //!
 //! Prints the timings and Typst's own phase breakdown (from `typst-timing`),
 //! and writes the full trace to `target/profile-trace.json` (open it in
@@ -77,6 +78,14 @@ fn main() -> Result<()> {
         if entry.path().extension().is_some_and(|e| e == "otf" || e == "ttf") {
             engine.world.add_font(std::fs::read(entry.path())?);
         }
+    }
+    // As the desktop app does: `--features system-fonts` adds the machine's fonts.
+    #[cfg(feature = "system-fonts")]
+    {
+        let t = Instant::now();
+        let system = mycel_world::system_fonts();
+        println!("system font scan: {} faces in {:.0} ms", system.len(), ms(t));
+        engine.world.add_font_files(&system);
     }
     let (source, headings, maths) = generate(blocks);
     let main = format!("{TEMPLATE}\n#show: mycel-default\n{CHECKBOXES}\n#include \"/doc.typ\"\n");
