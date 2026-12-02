@@ -99,3 +99,14 @@ describe("looksLikeTypst", () => {
     expect(looksLikeTypst(source)).toBe(false);
   });
 });
+
+describe("strikethrough shortcut", () => {
+  test("should_use_mod_shift_x_and_leave_mod_shift_s_to_save_as", () => {
+    const strikes = mycelExtensions().filter((extension) => extension.name === "strike");
+    expect(strikes).toHaveLength(1);
+    // Only the keys matter; the commands aren't run, so a bare `this` does.
+    const add = strikes[0]!.config.addKeyboardShortcuts as ((this: unknown) => Record<string, unknown>) | undefined;
+    const shortcuts = add?.call({ editor: {} }) ?? {};
+    expect(Object.keys(shortcuts)).toEqual(["Mod-Shift-x"]);
+  });
+});

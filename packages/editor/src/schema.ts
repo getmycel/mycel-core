@@ -27,6 +27,7 @@ import Italic from "@tiptap/extension-italic";
 import Document from "@tiptap/extension-document";
 import { OrderedList, TaskItem, TaskList } from "@tiptap/extension-list";
 import StarterKit from "@tiptap/starter-kit";
+import Strike from "@tiptap/extension-strike";
 
 /** Block types that can carry the shared block attributes. */
 export const BLOCK_TYPES = [
@@ -279,6 +280,16 @@ export interface MycelExtensionsOptions {
   resolveImage?: ResolveImage;
 }
 
+/**
+ * Strikethrough on Mod-Shift-x instead of Tiptap's Mod-Shift-s, which is
+ * Save As in the desktop menu (the menu accelerator gets the key first).
+ */
+export const MycelStrike = Strike.extend({
+  addKeyboardShortcuts() {
+    return { "Mod-Shift-x": () => this.editor.commands.toggleStrike() };
+  },
+});
+
 /** All extensions making up the Mycel editor schema. */
 export function mycelExtensions({ history = true, resolveImage }: MycelExtensionsOptions = {}): AnyExtension[] {
   return [
@@ -290,6 +301,7 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
       italic: false,
       heading: false,
       orderedList: false,
+      strike: false,
       // `mycel://page/<id>` links to another page (see `page-links.ts`).
       link: { openOnClick: false, autolink: false, protocols: ["mycel"] },
     }),
@@ -301,6 +313,7 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
     // Typst can combine inline code with other marks (`#link(..)[`x`]`), so
     // unlike Tiptap's default, code excludes nothing.
     Code.extend({ excludes: "" }),
+    MycelStrike,
     TaskList,
     TaskItem.configure({ nested: true }),
     MycelImage.configure({ resolve: resolveImage }),
