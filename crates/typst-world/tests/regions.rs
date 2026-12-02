@@ -178,3 +178,77 @@ fn regions_should_skip_the_list_of_tables_copy_of_a_caption() {
     let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#figure(table(columns: 2)[a][b], caption: [Barriers])")], 0.0));
     assert_eq!(rect.page, 1, "the figure's own page, not the outline's");
 }
+
+#[test]
+fn regions_should_cover_a_package_call_that_draws_nothing_of_its_own() {
+    // Everything the call draws has spans in the package, none in the page.
+    let doc = "Before the card.\n\n#import \"@local/cards:0.1.0\": card\n#card()\n\nAfter the card.";
+    let mut engine = Engine::new();
+    engine
+        .world
+        .add_package_file("@local/cards:0.1.0", "typst.toml", b"[package]\nname = \"cards\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n".to_vec())
+        .expect("valid package file");
+    engine
+        .world
+        .add_package_file("@local/cards:0.1.0", "lib.typ", b"#let card() = box(stroke: 1pt, inset: 6pt, width: 100%)[A card]\n".to_vec())
+        .expect("valid package file");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let rects = engine.regions(
+        "/doc.typ",
+        &[range_of(doc, "Before the card."), range_of(doc, "#card()"), range_of(doc, "After the card.")],
+        0.0,
+    );
+    let (before, card, after) = (single(&rects[..1]), single(&rects[1..2]), single(&rects[2..]));
+    assert!(card.y >= before.y + before.height - 0.01, "{rects:?}");
+    assert!(card.y + card.height <= after.y + 0.01, "{rects:?}");
+    assert!(card.height > 15.0, "the box with its inset: {rects:?}");
+}
+
+#[test]
+fn regions_should_leave_a_page_header_from_a_template_out_of_a_package_call() {
+    // A running header drawn by code (no span in the page) sits above; the
+    // call's region must not reach up to it.
+    let doc = "#set page(header: [Running header])\nBefore.\n\n#import \"@local/cards:0.1.0\": card\n#card()";
+    let mut engine = Engine::new();
+    engine
+        .world
+        .add_package_file("@local/cards:0.1.0", "typst.toml", b"[package]\nname = \"cards\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n".to_vec())
+        .expect("valid package file");
+    engine
+        .world
+        .add_package_file("@local/cards:0.1.0", "lib.typ", b"#let card() = box(stroke: 1pt, inset: 6pt)[A card]\n".to_vec())
+        .expect("valid package file");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+    let rects = engine.regions("/doc.typ", &[range_of(doc, "Before."), range_of(doc, "#card()")], 0.0);
+    let (before, card) = (single(&rects[..1]), single(&rects[1..]));
+    assert!(card.y >= before.y + before.height - 0.01, "{rects:?}");
+}
+
+#[test]
+fn regions_should_give_a_package_call_s_output_to_the_call_not_its_import_line() {
+    let doc = "Before.\n\n#import \"@local/cards:0.1.0\": card\n#card()\n\nAfter.";
+    let mut engine = Engine::new();
+    engine
+        .world
+        .add_package_file("@local/cards:0.1.0", "typst.toml", b"[package]\nname = \"cards\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n".to_vec())
+        .expect("valid package file");
+    engine
+        .world
+        .add_package_file("@local/cards:0.1.0", "lib.typ", b"#let card() = box(stroke: 1pt, inset: 6pt)[A card]\n".to_vec())
+        .expect("valid package file");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+    let rects = engine.regions(
+        "/doc.typ",
+        &[range_of(doc, "#import \"@local/cards:0.1.0\": card"), range_of(doc, "#card()")],
+        0.0,
+    );
+    assert!(rects[0].is_empty(), "the import line draws nothing: {rects:?}");
+    assert_eq!(rects[1].len(), 1, "{rects:?}");
+}

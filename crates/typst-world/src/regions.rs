@@ -192,12 +192,23 @@ fn collect(
             .filter(|span| span.id() == Some(source.id()))
             .filter_map(|span| source.find(*span).map(|node| node.range()));
         let range = ranges.next().map(|first| ranges.fold(first, |acc, r| acc.start.min(r.start)..acc.end.max(r.end)));
-        // Shapes and images from elsewhere don't matter; text might (see `texts`).
-        if range.is_some() || text_run.is_some() {
-            out.push(Drawn { bounds, range, text: text_run });
-        }
+        // Items from elsewhere (a package's function, template code) are kept
+        // too: `regions` falls back on them for a call that draws nothing of
+        // its own source, and `texts` reads their text.
+        out.push(Drawn { bounds, range, text: text_run });
     }
 }
+
+/// The drawn items of one page and the area they cover (the text column, roughly).
+struct PageItems {
+    drawn: Vec<Drawn>,
+    column: Option<Bounds>,
+    height: Abs,
+}
+
+/// Vertical distance (points) within which items drawn by other files still
+/// belong to the same block (see [`foreign_block`]).
+const FOREIGN_GAP: f64 = 24.0;
 
 /// For each of `ranges` (byte ranges into `source`), the area on each page
 /// that the items it produced cover, at most one rectangle per page.
@@ -206,35 +217,128 @@ fn collect(
 /// column, roughly), so a block shows at the width it has on the page and
 /// decorations a template draws around it aren't cut off; vertically it
 /// spans the block's own items, plus `pad` points above and below.
+///
+/// A call to a package's function (a plugin's card, a template's box) often
+/// draws nothing whose span is in `source`: everything comes from the
+/// package. Such a block gets the items from other files that sit right
+/// after the block before it (see [`foreign_block`]).
 pub(crate) fn regions(
     pages: &[typst_layout::Page],
     source: &Source,
     ranges: &[(usize, usize)],
     pad: f64,
 ) -> Vec<Vec<PageRect>> {
-    let mut result = vec![Vec::new(); ranges.len()];
-    for (index, page) in pages.iter().enumerate() {
-        let mut drawn = Vec::new();
-        let mut all = None;
-        collect(&page.frame, Transform::identity(), source, &mut drawn, &mut all, &mut Vec::new(), &mut Vec::new());
-        let Some(column) = all else { continue };
-        for (rects, &(start, end)) in result.iter_mut().zip(ranges) {
-            let inside = drawn
+    let pages: Vec<PageItems> = pages
+        .iter()
+        .map(|page| {
+            let (mut drawn, mut column) = (Vec::new(), None);
+            collect(&page.frame, Transform::identity(), source, &mut drawn, &mut column, &mut Vec::new(), &mut Vec::new());
+            PageItems { drawn, column, height: page.frame.height() }
+        })
+        .collect();
+    let rect = |index: usize, block: Bounds| -> Option<PageRect> {
+        let page = &pages[index];
+        let column = page.column?;
+        let top = (block.min.y.to_pt() - pad).max(0.0);
+        let bottom = (block.max.y.to_pt() + pad).min(page.height.to_pt());
+        Some(PageRect {
+            page: index,
+            x: column.min.x.to_pt(),
+            y: top,
+            width: (column.max.x - column.min.x).max(Abs::zero()).to_pt(),
+            height: (bottom - top).max(0.0),
+        })
+    };
+    // A requested range that draws nothing of its own (an `#import` line)
+    // shouldn't claim the next call's output: of several in a row, the last
+    // one before the next drawn block gets it.
+    let draws_own = |&(start, end): &(usize, usize)| {
+        pages.iter().any(|p| p.drawn.iter().any(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end)))
+    };
+    let silent: Vec<bool> = ranges.iter().map(|r| !draws_own(r)).collect();
+    ranges
+        .iter()
+        .enumerate()
+        .map(|(i, &(start, end))| {
+            let mut rects: Vec<PageRect> = pages
                 .iter()
-                .filter(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end));
-            let Some(block) = inside.map(|d| d.bounds).reduce(Bounds::union) else { continue };
-            let top = (block.min.y.to_pt() - pad).max(0.0);
-            let bottom = (block.max.y.to_pt() + pad).min(page.frame.height().to_pt());
-            rects.push(PageRect {
-                page: index,
-                x: column.min.x.to_pt(),
-                y: top,
-                width: (column.max.x - column.min.x).max(Abs::zero()).to_pt(),
-                height: (bottom - top).max(0.0),
+                .enumerate()
+                .filter_map(|(index, page)| {
+                    let own = page.drawn.iter().filter(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end));
+                    own.map(|d| d.bounds).reduce(Bounds::union).and_then(|block| rect(index, block))
+                })
+                .collect();
+            // A later silent range with no drawn block in between takes the output instead.
+            let later_silent = ranges.iter().zip(&silent).any(|(&(s, e), &quiet)| {
+                quiet && s >= end && (s, e) != (start, end) && !own_between(&pages, end, s)
             });
+            if rects.is_empty()
+                && silent[i]
+                && !later_silent
+                && let Some((index, block)) = foreign_block(&pages, start, end)
+            {
+                rects.extend(rect(index, block));
+            }
+            rects
+        })
+        .collect()
+}
+
+/// Whether anything was drawn from the source between byte offsets `from` and `to`.
+fn own_between(pages: &[PageItems], from: usize, to: usize) -> bool {
+    pages.iter().any(|p| p.drawn.iter().any(|d| d.range.as_ref().is_some_and(|r| r.start >= from && r.end <= to)))
+}
+
+/// Where a block that drew nothing of its own source was laid out: the items
+/// from other files (`range: None`) that follow the closest earlier block on
+/// its page, each within [`FOREIGN_GAP`] of the one above and above the next
+/// block. Without an earlier block on that page, the items that end just
+/// before the next block. `None` when no such items are found.
+fn foreign_block(pages: &[PageItems], start: usize, end: usize) -> Option<(usize, Bounds)> {
+    let own = || {
+        pages
+            .iter()
+            .enumerate()
+            .flat_map(|(index, page)| page.drawn.iter().filter_map(move |d| d.range.clone().map(|r| (index, r, d.bounds))))
+    };
+    // The block before (latest end) and after (earliest start) in the source.
+    let prev = own().filter(|(_, r, _)| r.end <= start).max_by(|a, b| a.1.end.cmp(&b.1.end).then(a.2.max.y.cmp(&b.2.max.y)));
+    let next = own().filter(|(_, r, _)| r.start >= end).min_by(|a, b| a.1.start.cmp(&b.1.start).then(a.2.min.y.cmp(&b.2.min.y)));
+    let index = prev.as_ref().or(next.as_ref())?.0;
+    let page = &pages[index];
+    let floor = prev.as_ref().filter(|p| p.0 == index).map(|p| p.2.max.y);
+    let ceiling = next.as_ref().filter(|n| n.0 == index).map_or(page.height, |n| n.2.min.y);
+    let gap = Abs::pt(FOREIGN_GAP);
+    let mut candidates: Vec<Bounds> = page
+        .drawn
+        .iter()
+        .filter(|d| d.range.is_none())
+        .map(|d| d.bounds)
+        .filter(|b| floor.is_none_or(|f| b.min.y >= f - Abs::pt(1.0)) && b.max.y <= ceiling + Abs::pt(1.0))
+        .collect();
+    let mut group: Option<Bounds> = None;
+    if let Some(floor) = floor {
+        // Down from the block before.
+        candidates.sort_by_key(|b| b.min.y);
+        for b in candidates {
+            let reach = group.map_or(floor, |g| g.max.y) + gap;
+            if b.min.y > reach {
+                break;
+            }
+            group = Some(group.map_or(b, |g| g.union(b)));
+        }
+    } else {
+        // Up from the block after (it is the first on its page).
+        candidates.sort_by_key(|b| std::cmp::Reverse(b.max.y));
+        for b in candidates {
+            let reach = group.map_or(ceiling, |g| g.min.y) - gap;
+            if b.max.y < reach {
+                break;
+            }
+            group = Some(group.map_or(b, |g| g.union(b)));
         }
     }
-    result
+    group.map(|g| (index, g))
 }
 
 /// Where an element (a heading, a reference) was laid out: its page and top.
