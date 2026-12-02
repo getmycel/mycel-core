@@ -37,7 +37,15 @@ fn main() -> Result<()> {
             if !out.ok {
                 bail!("compilation failed");
             }
-            std::fs::write(&output, engine.pdf()?).context("writing pdf")?;
+            if std::path::Path::new(&output).extension().is_some_and(|e| e.eq_ignore_ascii_case("html")) {
+                let html = engine.html();
+                for d in &html.diagnostics {
+                    eprintln!("html: {:?} {}", d.severity, d.message);
+                }
+                std::fs::write(&output, html.html.context("HTML export failed")?).context("writing html")?;
+            } else {
+                std::fs::write(&output, engine.pdf()?).context("writing pdf")?;
+            }
             eprintln!("wrote {output}");
             return Ok(());
         }

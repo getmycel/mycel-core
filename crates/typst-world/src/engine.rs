@@ -12,6 +12,7 @@ use typst::introspection::{Introspector, PagedPosition};
 use typst::model::{CiteElem, HeadingElem, RefElem};
 use typst::layout::{Abs, Point};
 use typst::syntax::{FileId, LinkedNode, Side, Source, SyntaxKind, VirtualRoot};
+use typst_html::HtmlDocument;
 use typst_layout::PagedDocument;
 
 use crate::{MycelWorld, Request};
@@ -25,6 +26,17 @@ pub enum ExportError {
     /// Typst's PDF exporter reported errors.
     #[error("PDF export failed: {}", .0.join("; "))]
     Pdf(Vec<String>),
+}
+
+/// Result of exporting the project as HTML.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HtmlOutput {
+    /// The HTML page, or `None` if the HTML compile or export failed.
+    pub html: Option<String>,
+    /// Errors and warnings, e.g. what HTML export ignored (page setup,
+    /// placement); the same shape as a compile's.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Result of one compilation.
@@ -229,6 +241,28 @@ impl Engine {
         typst_pdf::pdf(document, &typst_pdf::PdfOptions::default()).map_err(|errors| {
             ExportError::Pdf(errors.iter().map(|e| e.message.to_string()).collect())
         })
+    }
+
+    /// Compile the project for Typst's HTML target and export it as one page.
+    ///
+    /// This is a separate compile of the current sources (Typst's HTML export
+    /// is experimental and its output may change between versions). Requests
+    /// it raises are dropped: the paged compile already asked for everything
+    /// the document needs.
+    pub fn html(&mut self) -> HtmlOutput {
+        self.world.take_requests();
+        let result = typst::compile::<HtmlDocument>(&self.world);
+        let mut diagnostics: Vec<Diagnostic> = result.warnings.iter().map(|d| self.diagnostic(d)).collect();
+        let html = match result.output.and_then(|document| typst_html::html(&document, &typst_html::HtmlOptions::default())) {
+            Ok(html) => Some(html),
+            Err(errors) => {
+                diagnostics.extend(errors.iter().map(|d| self.diagnostic(d)));
+                None
+            }
+        };
+        self.world.take_requests();
+        self.world.take_read_files();
+        HtmlOutput { html, diagnostics }
     }
 
     /// The last successfully compiled document.

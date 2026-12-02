@@ -50,7 +50,7 @@ pub enum WorldError {
     MalformedArchive(#[from] std::io::Error),
 }
 
-pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, PagePoint, Severity};
+pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, HtmlOutput, Jump, PagePoint, Severity};
 pub use regions::{PageRect, RangeText, TextStyle};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
 pub use plugin::{Command, CommandArg, Permissions, PluginError, PluginManifest, builtin_plugins};
@@ -68,7 +68,7 @@ use typst::syntax::package::PackageSpec;
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
-use typst::{Library, LibraryExt, World};
+use typst::{Feature, Library, LibraryExt, World};
 
 /// Path of the main document inside the project.
 pub const MAIN_PATH: &str = "/main.typ";
@@ -130,7 +130,9 @@ impl MycelWorld {
         project.insert(main, ProjectFile::Source(Source::new(main, String::new())));
 
         let mut world = Self {
-            library: LazyHash::new(Library::default()),
+            // HTML export is still an in-development Typst feature. Enabling it
+            // only adds the `html` module; paged compiles are unchanged.
+            library: LazyHash::new(Library::builder().with_features([Feature::Html].into_iter().collect()).build()),
             book: LazyHash::new(FontBook::new()),
             fonts: Vec::new(),
             main,
