@@ -66,7 +66,8 @@ use typst::diag::{FileError, FileResult, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::package::PackageSpec;
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
-use typst::text::{Font, FontBook};
+use typst::text::{Font, FontBook, FontInfo};
+use typst_kit::fonts::{FontPath, FontStore};
 use typst::utils::LazyHash;
 use typst::{Feature, Library, LibraryExt, World};
 
@@ -85,14 +86,36 @@ enum ProjectFile {
     Binary(Bytes),
 }
 
+/// A font face in a file on disk, found by [`system_fonts`].
+#[derive(Debug, Clone)]
+pub struct FontFile {
+    /// The font or font collection file.
+    pub path: std::path::PathBuf,
+    /// The face's index in a collection (0 for a single font).
+    pub index: u32,
+    /// What Typst needs to pick the face (family, style, weight, coverage).
+    pub info: FontInfo,
+}
+
+/// The fonts installed on this system, as the `typst` CLI finds them
+/// (fontconfig's directories on Linux). Scanning reads each file's metadata
+/// once, so callers should keep the result rather than scan per engine.
+#[cfg(feature = "system-fonts")]
+pub fn system_fonts() -> Vec<FontFile> {
+    typst_kit::fonts::system()
+        .map(|(path, info)| FontFile { path: path.path, index: path.index, info })
+        .collect()
+}
+
 /// Contents of one package: virtual path (with leading slash) → bytes.
 type PackageFiles = HashMap<String, Bytes>;
 
 /// An in-memory Typst [`World`] for Mycel documents. See the crate docs.
 pub struct MycelWorld {
     library: LazyHash<Library>,
-    book: LazyHash<FontBook>,
-    fonts: Vec<Font>,
+    /// Font metadata for Typst plus each face, loaded on first use: system
+    /// fonts are only read from disk when a document uses them.
+    fonts: FontStore,
     main: FileId,
     project: HashMap<FileId, ProjectFile>,
     packages: HashMap<PackageSpec, PackageFiles>,
@@ -133,8 +156,7 @@ impl MycelWorld {
             // HTML export is still an in-development Typst feature. Enabling it
             // only adds the `html` module; paged compiles are unchanged.
             library: LazyHash::new(Library::builder().with_features([Feature::Html].into_iter().collect()).build()),
-            book: LazyHash::new(FontBook::new()),
-            fonts: Vec::new(),
+            fonts: FontStore::new(),
             main,
             project,
             packages: HashMap::new(),
@@ -239,8 +261,20 @@ impl MycelWorld {
     pub fn add_font(&mut self, data: Vec<u8>) -> usize {
         let mut added = 0;
         for font in Font::iter(Bytes::new(data)) {
-            self.book.push(font.info().clone());
-            self.fonts.push(font);
+            let info = font.info().clone();
+            self.fonts.push((font, info));
+            added += 1;
+        }
+        added
+    }
+
+    /// Register font files on disk (e.g. from [`system_fonts`]). Only their
+    /// metadata is kept; a face is read when a document first uses it.
+    /// Returns how many faces were added.
+    pub fn add_font_files<'a>(&mut self, fonts: impl IntoIterator<Item = &'a FontFile>) -> usize {
+        let mut added = 0;
+        for font in fonts {
+            self.fonts.push((FontPath { path: font.path.clone(), index: font.index }, font.info.clone()));
             added += 1;
         }
         added
@@ -414,7 +448,7 @@ impl World for MycelWorld {
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        &self.book
+        self.fonts.book()
     }
 
     fn main(&self) -> FileId {
@@ -461,7 +495,7 @@ impl World for MycelWorld {
     }
 
     fn font(&self, index: usize) -> Option<Font> {
-        self.fonts.get(index).cloned()
+        self.fonts.font(index)
     }
 
     fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {

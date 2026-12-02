@@ -9,12 +9,16 @@ license.workspace = true
 default = ["embed-fonts"]
 # Embed Typst's default fonts (Libertinus, New Computer Modern, DejaVu Sans Mono).
 embed-fonts = ["dep:typst-assets"]
+# Find the fonts installed on the system (fontdb/fontconfig); native builds only.
+system-fonts = ["typst-kit/scan-fonts"]
 
 [dependencies]
 typst.workspace = true
 typst-layout = "0.15.1"
 typst-svg.workspace = true
 typst-html = "0.15.1"
+# Its lazily loaded font store (and, with `system-fonts`, the system font scan).
+typst-kit = { version = "0.15.1", default-features = false }
 typst-ide.workspace = true
 typst-pdf.workspace = true
 typst-assets = { version = "0.15.1", features = ["fonts"], optional = true }
