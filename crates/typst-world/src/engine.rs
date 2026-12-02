@@ -39,6 +39,17 @@ pub struct HtmlOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// One page of a [`Engine::render_snippet`] result: the page's SVG and
+/// where the snippet's block ended up on it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetPage {
+    /// The page's SVG.
+    pub svg: String,
+    /// The block's areas on this page, in points (the same as `regions`).
+    pub rects: Vec<crate::PageRect>,
+}
+
 /// Result of one compilation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -263,6 +274,53 @@ impl Engine {
         self.world.take_requests();
         self.world.take_read_files();
         HtmlOutput { html, diagnostics }
+    }
+
+    /// Render one block without compiling the whole page: `main` (the
+    /// page's main file with its `#include` pointing at `path`) is compiled
+    /// with `source` (the template preamble plus the block) as the project
+    /// file `path`, and the pages the byte `range` of `source` ended up on
+    /// come back with its areas. The block looks as it does in the full
+    /// document, except for what depends on the rest of it (equation
+    /// numbers, definitions further up).
+    ///
+    /// The last full compile is left alone (its document, sources and page
+    /// keys), so jumps and reused pages still refer to it; the main file is
+    /// put back. Empty when the snippet doesn't compile or draws nothing.
+    pub fn render_snippet(&mut self, main: &str, path: &str, source: &str, range: (usize, usize), pad: f64) -> Vec<SnippetPage> {
+        let Ok(id) = crate::project_id(path) else { return Vec::new() };
+        let previous_main = self.world.main_text().to_owned();
+        if self.world.set_file(path, source.as_bytes().to_vec()).is_err() {
+            return Vec::new();
+        }
+        self.world.set_main(main);
+        let result = typst::compile::<PagedDocument>(&self.world);
+        let snippet = typst::World::source(&self.world, id).ok();
+        // The full compile fetches whatever is missing; drop what this asked for.
+        self.world.take_requests();
+        self.world.take_read_files();
+        self.world.set_main(&previous_main);
+        let _ = self.world.remove_file(path);
+
+        let (Ok(document), Some(snippet)) = (result.output, snippet) else { return Vec::new() };
+        let rects = crate::regions::regions(document.pages(), &snippet, &[range], pad).into_iter().next().unwrap_or_default();
+        let mut by_page: Vec<(usize, Vec<crate::PageRect>)> = Vec::new();
+        for rect in rects {
+            match by_page.iter_mut().find(|(page, _)| *page == rect.page) {
+                Some((_, list)) => list.push(rect),
+                None => by_page.push((rect.page, vec![rect])),
+            }
+        }
+        let opts = typst_svg::SvgOptions::default();
+        by_page
+            .into_iter()
+            .filter_map(|(page, rects)| {
+                let svg = typst_svg::svg(document.pages().get(page)?, &opts);
+                // Each result is a page of its own: rects refer to page 0 of it.
+                let rects = rects.into_iter().map(|r| crate::PageRect { page: 0, ..r }).collect();
+                Some(SnippetPage { svg, rects })
+            })
+            .collect()
     }
 
     /// The last successfully compiled document.

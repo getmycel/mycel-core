@@ -150,6 +150,15 @@ impl WasmEngine {
         serde_json::to_string(&self.engine.regions(path, &ranges, pad)).unwrap_or_else(|_| "[]".to_owned())
     }
 
+    /// Render one block on its own (see `Engine::render_snippet`): the JSON
+    /// form of its pages, `[{ "svg": "<svg…", "rects": [{ page, x, y, width, height }] }]`,
+    /// empty when it doesn't compile.
+    #[wasm_bindgen(js_name = renderSnippet)]
+    pub fn render_snippet(&mut self, main: &str, path: &str, source: &str, start: usize, end: usize, pad: f64) -> String {
+        serde_json::to_string(&self.engine.render_snippet(main, path, source, (start, end), pad))
+            .unwrap_or_else(|_| "[]".to_owned())
+    }
+
     /// The text each byte range of the project file `path` produced in the
     /// last successful compile: `ranges` is a JSON `[[start, end], …]`, the
     /// result a JSON array of strings, one per range.

@@ -225,6 +225,13 @@ export interface PageRect {
   height: number;
 }
 
+/** A page of a block rendered on its own (`MycelEngine.renderSnippet`). */
+export interface SnippetPage {
+  svg: string;
+  /** The block's areas on this page (`page` is always 0). */
+  rects: PageRect[];
+}
+
 /** How a run of text is set (`MycelEngine.texts`). */
 export interface TextStyle {
   family: string;
@@ -429,6 +436,7 @@ export interface EngineCore {
    * successful compile: per range, at most one rectangle per page.
    */
   regions(path: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<PageRect[][]>;
+  renderSnippet(main: string, path: string, source: string, start: number, end: number, pad: number): Promise<SnippetPage[]>;
   /**
    * The text each byte range of project file `path` produced in the last
    * successful compile (a citation as its style formats it, a numbered heading).
@@ -480,6 +488,8 @@ export function wasmCore(): EngineCore {
     jumpFromClick: async (page, x, y) => JSON.parse(inner.jumpFromClick(page, x, y)),
     jumpFromCursor: async (path, offset) => JSON.parse(inner.jumpFromCursor(path, offset)),
     regions: async (path, ranges, pad) => JSON.parse(inner.regions(path, JSON.stringify(ranges), pad)),
+    renderSnippet: async (main, path, source, start, end, pad) =>
+      JSON.parse(inner.renderSnippet(main, path, source, start, end, pad)),
     texts: async (path, ranges) => JSON.parse(inner.texts(path, JSON.stringify(ranges))),
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
     pluginManifest: async (spec) => JSON.parse(inner.pluginManifest(spec)),
@@ -566,6 +576,17 @@ export class MycelEngine {
   }
 
   /** See `EngineCore.regions`. */
+  /**
+   * Render one block without compiling the whole page: `main` includes
+   * `path`, which holds `source` (the template preamble and the block); the
+   * pages the byte range `start..end` of `source` landed on come back with
+   * its areas (`rects` refer to page 0 of each). The last full compile is
+   * left as it was. Empty when the block doesn't compile.
+   */
+  renderSnippet(main: string, path: string, source: string, start: number, end: number, pad = 0): Promise<SnippetPage[]> {
+    return this.core.renderSnippet(main, path, source, start, end, pad);
+  }
+
   regions(path: string, ranges: readonly (readonly [number, number])[], pad = 0): Promise<PageRect[][]> {
     return ranges.length ? this.core.regions(path, ranges, pad) : Promise.resolve([]);
   }
