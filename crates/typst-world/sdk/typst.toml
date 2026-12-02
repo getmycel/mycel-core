@@ -3,5 +3,5 @@ name = "sdk"
 version = "0.1.0"
 entrypoint = "lib.typ"
 authors = ["Mycel contributors"]
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "Mycel host SDK: fetch data, query the workspace and read page context from Typst."

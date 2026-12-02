@@ -3,7 +3,7 @@ name = "mycel-world"
 description = "Mycel Typst World: packages, fonts, virtual @mycel/sdk and resource cache"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
 
 [features]
 default = ["embed-fonts"]

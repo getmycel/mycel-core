@@ -3,7 +3,7 @@ name = "mycel-engine-wasm"
 description = "WebAssembly bindings: Typst compile (mycel-world) and block conversion (mycel-doc-model)"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -3,7 +3,7 @@ name = "github-card"
 version = "0.1.0"
 entrypoint = "lib.typ"
 authors = ["Mycel contributors"]
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "A card for a GitHub repository: its name, description and stars, fetched live."
 
 [tool.mycel]

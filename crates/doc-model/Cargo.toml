@@ -3,7 +3,7 @@ name = "mycel-doc-model"
 description = "Mycel block document model and Typst serializer/importer"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 typst-syntax.workspace = true
