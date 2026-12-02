@@ -171,6 +171,19 @@ impl WasmEngine {
         serde_json::to_string(&found).map_err(js_error)
     }
 
+    /// The plugin manifest (`[tool.mycel]`) of the package `spec`, as the
+    /// JSON form of `PluginManifest` (`{ spec, description, permissions,
+    /// commands, requests }`). While `requests` isn't empty, fetch those
+    /// packages and ask again.
+    ///
+    /// # Errors
+    /// Fails on an invalid spec or a package that isn't a plugin.
+    #[wasm_bindgen(js_name = pluginManifest)]
+    pub fn plugin_manifest(&self, spec: &str) -> Result<String, JsError> {
+        let found = self.engine.plugin_manifest(spec).map_err(js_error)?;
+        serde_json::to_string(&found).map_err(js_error)
+    }
+
     /// The starter of the template package `spec`, as the JSON form of
     /// `TemplateStarter` (`{ entrypoint, source, files, thumbnail, requests }`).
     /// While `requests` isn't empty, fetch those packages and ask again.
@@ -225,6 +238,15 @@ pub fn blocks_to_typst(doc_json: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = typstToBlocks)]
 pub fn typst_to_blocks(source: &str) -> Result<String, JsError> {
     serde_json::to_string(&mycel_doc_model::from_typst(source)).map_err(js_error)
+}
+
+/// The specs of the plugins built into the engine (always installed), as a JSON array.
+///
+/// # Errors
+/// Fails only if the list cannot be encoded as JSON.
+#[wasm_bindgen(js_name = builtinPlugins)]
+pub fn builtin_plugins() -> Result<String, JsError> {
+    serde_json::to_string(&mycel_world::builtin_plugins()).map_err(js_error)
 }
 
 /// Typst `source` as highlighted HTML (`<code>` with `typ-…` spans); `math`

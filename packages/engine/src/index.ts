@@ -10,6 +10,7 @@ import init, {
   blocksToTypst as wasmBlocksToTypst,
   typstToBlocks as wasmTypstToBlocks,
   highlightTypst as wasmHighlightTypst,
+  builtinPlugins as wasmBuiltinPlugins,
 } from "../pkg/mycel_engine_wasm.js";
 
 export type Severity = "error" | "warning";
@@ -85,6 +86,39 @@ export interface FunctionInfo {
   /** Its `///` doc comment, when it has one. */
   docs: string | null;
   params: ParamDoc[];
+}
+
+/** An argument a plugin command fills in (`[[tool.mycel.commands]] args`). */
+export interface PluginCommandArg {
+  name: string;
+  /** `string`, `number`, `bool` or `content`: how the inserted value is written. */
+  type: string;
+  /** Passed by position rather than by name. */
+  positional: boolean;
+  /** A value to start with. */
+  placeholder: string | null;
+}
+
+/** A slash command a plugin adds. */
+export interface PluginCommand {
+  /** What the slash menu matches, e.g. `github`. */
+  name: string;
+  /** What it shows, e.g. `GitHub repo card`. */
+  label: string;
+  description: string | null;
+  /** The package function it inserts a call to. */
+  call: string;
+  args: PluginCommandArg[];
+}
+
+/** A plugin as its `[tool.mycel]` manifest describes it (`MycelEngine.pluginManifest`). */
+export interface PluginManifest {
+  /** The package, e.g. `@mycel/github-card:0.1.0`. */
+  spec: string;
+  description: string | null;
+  /** What it may do, shown for approval when it is installed. */
+  permissions: { http: string[] };
+  commands: PluginCommand[];
 }
 
 /** A template's starter files (`MycelEngine.templateStarter`). */
@@ -398,6 +432,10 @@ export interface EngineCore {
    */
   compile(): Promise<CompileOutput>;
   packageFunctions(spec: string): Promise<{ functions: FunctionInfo[]; requests: Request[] }>;
+  /** The `[tool.mycel]` manifest of `spec`; while `requests` isn't empty, fetch them and ask again. */
+  pluginManifest(spec: string): Promise<PluginManifest & { requests: Request[] }>;
+  /** The plugins built into the engine (always installed). */
+  builtinPlugins(): Promise<string[]>;
   templateStarter(
     spec: string,
   ): Promise<{ entrypoint: string; source: string; files: string[]; requests: Request[] }>;
@@ -435,6 +473,8 @@ export function wasmCore(): EngineCore {
     regions: async (path, ranges, pad) => JSON.parse(inner.regions(path, JSON.stringify(ranges), pad)),
     texts: async (path, ranges) => JSON.parse(inner.texts(path, JSON.stringify(ranges))),
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
+    pluginManifest: async (spec) => JSON.parse(inner.pluginManifest(spec)),
+    builtinPlugins: async () => JSON.parse(wasmBuiltinPlugins()),
     templateStarter: async (spec) => JSON.parse(inner.templateStarter(spec)),
     templateFile: async (spec, path) => inner.templateFile(spec, path),
     pdf: async () => inner.pdf(),
@@ -546,6 +586,24 @@ export class MycelEngine {
       await Promise.all(found.requests.map((request) => this.fetch(request)));
     }
     throw new Error(`package ${spec}: requests did not settle after ${maxRounds} rounds`);
+  }
+
+  /**
+   * The plugin manifest (`[tool.mycel]`) of the package `spec`. Fetches the
+   * package first when it isn't loaded. Rejects when it isn't a plugin.
+   */
+  async pluginManifest(spec: string, maxRounds = 10): Promise<PluginManifest> {
+    for (let round = 0; round < maxRounds; round++) {
+      const { requests, ...manifest } = await this.core.pluginManifest(spec);
+      if (requests.length === 0) return manifest;
+      await Promise.all(requests.map((request) => this.fetch(request)));
+    }
+    throw new Error(`package ${spec}: requests did not settle after ${maxRounds} rounds`);
+  }
+
+  /** The plugins built into the engine (always installed). */
+  builtinPlugins(): Promise<string[]> {
+    return this.core.builtinPlugins();
   }
 
   /**
@@ -695,6 +753,45 @@ export function withFontStore(inner: Fetcher, base: string): Fetcher {
           return new Uint8Array(await response.arrayBuffer());
         }),
       );
+    },
+  };
+}
+
+/**
+ * Only lets `http` resources (`request()` in `@mycel/sdk`) reach the hosts
+ * `allowed` accepts. Any other host gets an error response naming it, and
+ * `onBlocked` hears about it (once per host until it is allowed), so the app
+ * can ask the user. Other fetches pass through.
+ *
+ * Typst can't tell which package made a request, so a host granted to one
+ * plugin is open to every document in the workspace.
+ */
+export function withHostAllowlist(
+  inner: Fetcher,
+  allowed: (host: string) => boolean,
+  onBlocked: (host: string) => void,
+): Fetcher {
+  const reported = new Set<string>();
+  return {
+    ...inner,
+    async resource(kind, descriptor) {
+      if (kind === "http" || kind === "http-body") {
+        let host: string;
+        try {
+          host = new URL(String(descriptor.url)).hostname.toLowerCase();
+        } catch {
+          return { status: "error", message: `not a URL: ${String(descriptor.url)}` };
+        }
+        if (!allowed(host)) {
+          if (!reported.has(host)) {
+            reported.add(host);
+            onBlocked(host);
+          }
+          return { status: "error", message: `${host} isn't allowed in this workspace` };
+        }
+        reported.delete(host);
+      }
+      return inner.resource(kind, descriptor);
     },
   };
 }

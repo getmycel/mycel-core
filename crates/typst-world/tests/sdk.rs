@@ -190,3 +190,42 @@ fn recompile_is_incremental() {
     eprintln!("cold compile: {cold:?}, warm recompile after small edit: {warm:?}");
     assert!(warm < cold, "warm {warm:?} should beat cold {cold:?}");
 }
+
+#[test]
+fn builtin_github_card_should_fetch_the_repo_and_render() {
+    let mut engine = Engine::new();
+    engine.world.set_main("#import \"@mycel/github-card:0.1.0\": repo-card\n#repo-card(\"typst/typst\")");
+
+    // The plugin is built in: no package request, only the GitHub API call.
+    let first = engine.compile();
+    assert!(first.ok, "{:?}", first.diagnostics);
+    assert!(!first.requests.iter().any(|r| matches!(r, Request::Package { .. })), "{:?}", first.requests);
+    let (kind, key, descriptor) = resource_request(&first.requests);
+    assert_eq!(descriptor["url"], "https://api.github.com/repos/typst/typst");
+
+    engine.world.resolve_resource(
+        &kind,
+        &key,
+        ok_json(r#"{"full_name":"typst/typst","description":null,"stargazers_count":7}"#),
+    );
+    let second = engine.compile();
+    assert!(second.ok, "{:?}", second.diagnostics);
+    assert_eq!(second.requests, []);
+}
+
+#[test]
+fn plugin_manifest_should_describe_the_builtin_github_card() {
+    let engine = Engine::new();
+    let manifest = engine.plugin_manifest("@mycel/github-card:0.1.0").expect("a plugin");
+    assert_eq!(manifest.permissions.http, ["api.github.com"]);
+    assert_eq!(manifest.commands[0].label, "GitHub repo card");
+    assert_eq!(manifest.requests, []);
+    assert_eq!(mycel_world::builtin_plugins(), ["@mycel/github-card:0.1.0"]);
+}
+
+#[test]
+fn plugin_manifest_should_ask_for_a_missing_package() {
+    let engine = Engine::new();
+    let manifest = engine.plugin_manifest("@preview/not-loaded:0.1.0").expect("a request, not an error");
+    assert_eq!(manifest.requests, [Request::Package { spec: "@preview/not-loaded:0.1.0".into() }]);
+}

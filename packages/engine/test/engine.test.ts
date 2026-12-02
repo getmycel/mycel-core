@@ -20,6 +20,7 @@ import {
   locateDiagnostics,
   typstToBlocks,
   highlightTypst,
+  withHostAllowlist,
 } from "../src/index";
 
 const fontsDir = join(import.meta.dir, "../fonts");
@@ -500,5 +501,39 @@ describe("highlightTypst", () => {
 
   test("reads math when asked", () => {
     expect(highlightTypst("x^2", true)).toContain("typ-math-op");
+  });
+});
+
+describe("plugins", () => {
+  test("the built-in GitHub card describes its permissions and command", async () => {
+    const engine = engineWithFonts(fakeFetcher());
+    expect(await engine.builtinPlugins()).toEqual(["@mycel/github-card:0.1.0"]);
+    const manifest = await engine.pluginManifest("@mycel/github-card:0.1.0");
+    expect(manifest.permissions.http).toEqual(["api.github.com"]);
+    expect(manifest.commands[0]).toMatchObject({ name: "github", call: "repo-card" });
+  });
+
+  test("a package without [tool.mycel] is fetched, then refused as a plugin", async () => {
+    const archive = tarGz({
+      "typst.toml": '[package]\nname = "plain"\nversion = "0.1.0"\nentrypoint = "lib.typ"\n',
+      "lib.typ": "#let x = 1\n",
+    });
+    const engine = engineWithFonts({ ...fakeFetcher(), package: async () => archive });
+    await expect(engine.pluginManifest("@preview/plain:0.1.0")).rejects.toThrow(/not a Mycel plugin/);
+  });
+});
+
+describe("withHostAllowlist", () => {
+  test("lets allowed hosts through and reports a blocked host once", async () => {
+    const inner = fakeFetcher();
+    const blocked: string[] = [];
+    const fetcher = withHostAllowlist(inner, (host) => host === "api.github.com", (host) => blocked.push(host));
+    const ok = await fetcher.resource("http", { url: "https://api.github.com/repos/x/y" });
+    expect(ok.status).toBe("ok");
+    const no = await fetcher.resource("http", { url: "https://evil.example/steal" });
+    expect(no).toEqual({ status: "error", message: "evil.example isn't allowed in this workspace" });
+    await fetcher.resource("http", { url: "https://evil.example/again" });
+    expect(blocked).toEqual(["evil.example"]);
+    expect(inner.calls).toEqual(["http https://api.github.com/repos/x/y"]);
   });
 });

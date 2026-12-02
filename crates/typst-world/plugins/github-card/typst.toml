@@ -1,0 +1,17 @@
+[package]
+name = "github-card"
+version = "0.1.0"
+entrypoint = "lib.typ"
+authors = ["Mycel contributors"]
+license = "MIT"
+description = "A card for a GitHub repository: its name, description and stars, fetched live."
+
+[tool.mycel]
+permissions = { http = ["api.github.com"] }
+
+[[tool.mycel.commands]]
+name = "github"
+label = "GitHub repo card"
+description = "A live card for a GitHub repository"
+call = "repo-card"
+args = [{ name = "repo", type = "string", positional = true, placeholder = "typst/typst" }]

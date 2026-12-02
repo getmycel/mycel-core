@@ -18,6 +18,7 @@
 
 mod engine;
 mod inspect;
+mod plugin;
 mod regions;
 mod template;
 mod sdk;
@@ -52,6 +53,7 @@ pub enum WorldError {
 pub use engine::{CompileOutput, Diagnostic, Engine, ExportError, Jump, PagePoint, Severity};
 pub use regions::{PageRect, RangeText, TextStyle};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
+pub use plugin::{Command, CommandArg, Permissions, PluginError, PluginManifest, builtin_plugins};
 pub use template::{TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
 
@@ -145,6 +147,14 @@ impl MycelWorld {
         #[cfg(feature = "embed-fonts")]
         for data in typst_assets::fonts() {
             world.add_font(data.to_vec());
+        }
+
+        // Built-in plugins (`@mycel/github-card`, …) are always installed.
+        for (spec, files) in plugin::BUILTIN {
+            for (path, text) in *files {
+                #[expect(clippy::expect_used, reason = "built-in specs and paths are valid constants (tested)")]
+                world.add_package_file(spec, path, text.as_bytes().to_vec()).expect("valid built-in plugin");
+            }
         }
 
         world.set_context("page.json", b"{}".to_vec());
