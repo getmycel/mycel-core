@@ -27,6 +27,8 @@ toml = "0.9"
 [dev-dependencies]
 ureq = "3"
 anyhow = "1"
+# The `profile` example's phase breakdown (same version Typst uses).
+typst-timing = "0.15.1"
 
 [lints]
 workspace = true
