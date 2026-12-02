@@ -167,6 +167,8 @@ pub struct Engine {
     page_keys: HashSet<u128>,
     /// Font families already requested, so a missing one is asked for once.
     requested_fonts: HashSet<String>,
+    /// Packages the last successful compile used (see [`Engine::used_packages`]).
+    used_packages: Vec<String>,
 }
 
 impl Engine {
@@ -221,6 +223,10 @@ impl Engine {
         }
 
         output.files_read = self.world.take_read_files();
+        let used = self.world.take_used_packages();
+        if output.ok {
+            self.used_packages = used;
+        }
         output.requests = self.world.take_requests();
         // Unknown font families become requests for the font store; their
         // warnings are hidden while the font may still arrive.
@@ -321,6 +327,12 @@ impl Engine {
                 Some(SnippetPage { svg, rects })
             })
             .collect()
+    }
+
+    /// The packages the last successful compile used (`@preview/charged-ieee:0.1.4`,
+    /// `@local/thesis:1.0.0`), `@mycel/sdk` left out: what a `.mycel` file bundles.
+    pub fn used_packages(&self) -> &[String] {
+        &self.used_packages
     }
 
     /// The last successfully compiled document.

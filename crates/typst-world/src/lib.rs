@@ -109,6 +109,12 @@ pub fn system_fonts() -> Vec<FontFile> {
         .collect()
 }
 
+/// The project folder that bundled packages sit in, laid out like a
+/// `typst --package-path` directory: `/packages/<namespace>/<name>/<version>/..`.
+/// A `.mycel` file carries the packages its document uses there, and the
+/// world reads a package from it before any other source.
+pub const BUNDLED_PACKAGES: &str = "packages";
+
 /// Contents of one package: virtual path (with leading slash) → bytes.
 type PackageFiles = HashMap<String, Bytes>;
 
@@ -133,6 +139,8 @@ pub struct MycelWorld {
     /// Project files (other than `/main.typ`) read since the last
     /// [`MycelWorld::take_read_files`].
     read: Mutex<HashSet<FileId>>,
+    /// Packages read since the last [`MycelWorld::take_used_packages`].
+    used_packages: Mutex<HashSet<PackageSpec>>,
 }
 
 impl Default for MycelWorld {
@@ -168,6 +176,7 @@ impl MycelWorld {
             today: None,
             requests: Mutex::new(Vec::new()),
             read: Mutex::new(HashSet::new()),
+            used_packages: Mutex::new(HashSet::new()),
         };
 
         #[cfg(feature = "embed-fonts")]
@@ -396,10 +405,46 @@ impl MycelWorld {
         paths
     }
 
-    /// Note that a compile read project file `id`.
+    /// Note that a compile read file `id`: a project file, or a file of a package.
     fn record_read(&self, id: FileId) {
-        if id != self.main && matches!(id.root(), VirtualRoot::Project) {
-            lock(&self.read).insert(id);
+        match id.root() {
+            VirtualRoot::Project => {
+                if id != self.main {
+                    lock(&self.read).insert(id);
+                }
+            }
+            VirtualRoot::Package(spec) => {
+                lock(&self.used_packages).insert(spec.clone());
+            }
+        }
+    }
+
+    /// The packages read since the last call (`@preview/charged-ieee:0.1.4`),
+    /// sorted. `@mycel/sdk` is left out: it is made by the host, not a
+    /// package that could be bundled (built-in plugins like
+    /// `@mycel/github-card` are ordinary packages and are included).
+    pub fn take_used_packages(&self) -> Vec<String> {
+        let mut specs: Vec<String> = std::mem::take(&mut *lock(&self.used_packages))
+            .into_iter()
+            .filter(|spec| spec != &*SDK_SPEC)
+            .map(|spec| spec.to_string())
+            .collect();
+        specs.sort_unstable();
+        specs
+    }
+
+    /// A file of package `spec` from the project's bundled packages, if there.
+    fn bundled_package_file(&self, spec: &PackageSpec, vpath: &VirtualPath) -> Option<Bytes> {
+        let path = format!(
+            "/{BUNDLED_PACKAGES}/{}/{}/{}{}",
+            spec.namespace,
+            spec.name,
+            spec.version,
+            vpath.get_with_slash()
+        );
+        match self.project.get(&project_id(&path).ok()?)? {
+            ProjectFile::Binary(bytes) => Some(bytes.clone()),
+            ProjectFile::Source(source) => Some(Bytes::from_string(source.text().to_string())),
         }
     }
 
@@ -414,6 +459,10 @@ impl MycelWorld {
     fn package_file(&self, spec: &PackageSpec, vpath: &VirtualPath) -> FileResult<Bytes> {
         if spec == &*SDK_SPEC {
             return sdk::file(self, vpath);
+        }
+        // A package the document brought along wins: it is exactly what it was written with.
+        if let Some(bytes) = self.bundled_package_file(spec, vpath) {
+            return Ok(bytes);
         }
         let Some(files) = self.packages.get(spec) else {
             self.request(Request::Package { spec: spec.to_string() });

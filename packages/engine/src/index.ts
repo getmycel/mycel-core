@@ -437,6 +437,9 @@ export interface EngineCore {
    */
   regions(path: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<PageRect[][]>;
   renderSnippet(main: string, path: string, source: string, start: number, end: number, pad: number): Promise<SnippetPage[]>;
+  usedPackages(): Promise<string[]>;
+  packagePaths(spec: string): Promise<string[]>;
+  packageFile(spec: string, path: string): Promise<Uint8Array | undefined>;
   /**
    * The text each byte range of project file `path` produced in the last
    * successful compile (a citation as its style formats it, a numbered heading).
@@ -490,6 +493,9 @@ export function wasmCore(): EngineCore {
     regions: async (path, ranges, pad) => JSON.parse(inner.regions(path, JSON.stringify(ranges), pad)),
     renderSnippet: async (main, path, source, start, end, pad) =>
       JSON.parse(inner.renderSnippet(main, path, source, start, end, pad)),
+    usedPackages: async () => JSON.parse(inner.usedPackages()),
+    packagePaths: async (spec) => JSON.parse(inner.packagePaths(spec)),
+    packageFile: async (spec, path) => inner.packageFile(spec, path),
     texts: async (path, ranges) => JSON.parse(inner.texts(path, JSON.stringify(ranges))),
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
     pluginManifest: async (spec) => JSON.parse(inner.pluginManifest(spec)),
@@ -585,6 +591,28 @@ export class MycelEngine {
    */
   renderSnippet(main: string, path: string, source: string, start: number, end: number, pad = 0): Promise<SnippetPage[]> {
     return this.core.renderSnippet(main, path, source, start, end, pad);
+  }
+
+  /**
+   * The packages the last successful compile used and their files, for a
+   * `.mycel` file: `files` paths are relative to the package's folder.
+   * A package that isn't loaded as a package (one already bundled in the
+   * project's `packages/` folder) comes with no files.
+   */
+  async usedPackages(): Promise<{ spec: string; files: { path: string; data: Uint8Array }[] }[]> {
+    const specs = await this.core.usedPackages();
+    return Promise.all(
+      specs.map(async (spec) => {
+        const paths = await this.core.packagePaths(spec);
+        const files = await Promise.all(paths.map(async (path) => ({ path, data: await this.core.packageFile(spec, path) })));
+        return {
+          spec,
+          files: files
+            .filter((f): f is { path: string; data: Uint8Array } => f.data !== undefined)
+            .map((f) => ({ path: f.path.replace(/^\//, ""), data: f.data })),
+        };
+      }),
+    );
   }
 
   regions(path: string, ranges: readonly (readonly [number, number])[], pad = 0): Promise<PageRect[][]> {

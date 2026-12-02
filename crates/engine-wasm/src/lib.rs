@@ -150,6 +150,25 @@ impl WasmEngine {
         serde_json::to_string(&self.engine.regions(path, &ranges, pad)).unwrap_or_else(|_| "[]".to_owned())
     }
 
+    /// The packages the last successful compile used, as a JSON array of
+    /// specs (`["@preview/charged-ieee:0.1.4"]`): what a `.mycel` file bundles.
+    #[wasm_bindgen(js_name = usedPackages)]
+    pub fn used_packages(&self) -> String {
+        serde_json::to_string(self.engine.used_packages()).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    /// The file paths of loaded package `spec` (`/lib.typ`), as a JSON array (`[]` if not loaded).
+    #[wasm_bindgen(js_name = packagePaths)]
+    pub fn package_paths(&self, spec: &str) -> String {
+        serde_json::to_string(&self.engine.world.package_paths(spec).unwrap_or_default()).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    /// One file of loaded package `spec`, or `undefined`.
+    #[wasm_bindgen(js_name = packageFile)]
+    pub fn package_file(&self, spec: &str, path: &str) -> Option<Vec<u8>> {
+        self.engine.world.package_bytes(spec, path).map(<[u8]>::to_vec)
+    }
+
     /// Render one block on its own (see `Engine::render_snippet`): the JSON
     /// form of its pages, `[{ "svg": "<svg…", "rects": [{ page, x, y, width, height }] }]`,
     /// empty when it doesn't compile.
