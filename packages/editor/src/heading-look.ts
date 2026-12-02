@@ -19,6 +19,13 @@ export interface HeadingLook {
   path: readonly number[];
   /** The heading as printed, number included, e.g. `2.1 Background`. */
   text: string;
+  /**
+   * The heading's own text in the compiled document. The number is `text`
+   * minus this, so it stays while the user types ahead of the compile
+   * (comparing with the editor's current text would drop it until the next
+   * compile catches up). Without it, the editor's text is used.
+   */
+  own?: string;
   style: {
     family: string;
     size: number;
@@ -82,7 +89,7 @@ export function headingLookDecorations(doc: PmNode, looks: HeadingLooks): Decora
     const node = pos === undefined ? null : doc.nodeAt(pos);
     if (pos === undefined || node?.type.name !== "heading") continue;
     if (look.style) decorations.push(Decoration.node(pos, pos + node.nodeSize, { style: headingStyle(look.style, looks.bodySize) }));
-    const number = headingNumber(look.text, node.textContent);
+    const number = headingNumber(look.text, look.own ?? node.textContent);
     if (number) {
       decorations.push(
         Decoration.widget(pos + 1, numberWidget(number), { side: -1, ignoreSelection: true, key: `heading-number-${number}` }),

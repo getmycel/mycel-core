@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { Node as PmNode } from "@tiptap/pm/model";
-import { headingNumber, headingStyle, isTintedColor } from "../src/heading-look";
+import { headingLookDecorations, headingNumber, headingStyle, isTintedColor } from "../src/heading-look";
 import { documentLabels, parseBibtex, referenceKey, referenceText } from "../src/references";
 import { mycelExtensions } from "../src/schema";
 
@@ -88,6 +88,21 @@ describe("documentLabels", () => {
 });
 
 describe("heading looks", () => {
+  test("should_keep_the_number_while_the_user_types_ahead_of_the_compile", () => {
+    // The editor already has two more letters than the compiled document.
+    const doc = PmNode.fromJSON(schema, {
+      type: "doc",
+      content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Digital Transformationsss" }] }],
+    });
+    const numbers = (own?: string) =>
+      headingLookDecorations(doc, { headings: [{ path: [0], text: "2.1 Digital Transformations", own, style: null }], bodySize: null })
+        .find()
+        .map((d) => (d.spec as { key?: string }).key);
+    expect(numbers("Digital Transformations")).toEqual(["heading-number-2.1"]);
+    // Without the compiled text it compares with the editor's and loses the number.
+    expect(numbers()).toEqual([]);
+  });
+
   test("should_take_the_number_before_the_heading_text", () => {
     expect([headingNumber("2.1 Background", "Background"), headingNumber("Chapter 3: Results", "Results"), headingNumber("Intro", "Intro")]).toEqual([
       "2.1",
