@@ -1,13 +1,19 @@
 /**
- * Node view for `functionBlock`: a header showing the call (`#name(args)`)
- * that opens a small form to edit the function name and its arguments, and
- * the editable body below. A call without a body shows its rendering in the
- * header once the host has one (see `BlockRenders`). Framework-free DOM.
+ * Node view for `functionBlock`: a header showing the call (`#name(args)`),
+ * and the editable body below. A call without a body shows its rendering in
+ * the header once the host has one (see `BlockRenders`); clicking it edits
+ * the call as Typst source: the block becomes a raw Typst block holding the
+ * call (laid out one argument per line when it is long) with its source
+ * editor open, so any formatting the user types is kept as written. A call
+ * with a body opens a small form for its name and arguments instead, since
+ * the body is edited in place. Framework-free DOM.
  */
 import type { NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
+import { NodeSelection } from "@tiptap/pm/state";
 import type { Decoration } from "@tiptap/pm/view";
 import { type RenderCrop, blockRenderOf, cropsKey, renderElement } from "./block-render";
+import { OPEN_SOURCE_EDITOR } from "./source-view";
 
 /** One argument; `name` is `null` for a positional argument. `value` is Typst code. */
 export interface FunctionArg {
@@ -23,6 +29,21 @@ const ARG_NAME = "[A-Za-z_][A-Za-z0-9_\\-]*";
 export function formatCall(name: string, args: readonly FunctionArg[]): string {
   const list = args.map((a) => (a.name ? `${a.name}: ${a.value}` : a.value)).join(", ");
   return `#${name || "…"}${args.length ? `(${list})` : ""}`;
+}
+
+/** A call longer than this (or with a multi-line argument) puts each argument on its own line. */
+const ONE_LINE = 72;
+
+/**
+ * Typst source for a call, written to be edited: one line when short,
+ * otherwise one argument per line with a trailing comma, as Typst code is
+ * usually formatted.
+ */
+export function callSource(name: string, args: readonly FunctionArg[]): string {
+  const call = formatCall(name, args);
+  if (call.length <= ONE_LINE && !call.includes("\n")) return call;
+  const lines = args.map((a) => `  ${(a.name ? `${a.name}: ${a.value}` : a.value).replace(/\n/g, "\n  ")},`);
+  return `#${name}(\n${lines.join("\n")}\n)`;
 }
 
 /** Builds the `functionBlock` node view renderer. */
@@ -72,12 +93,37 @@ class FunctionView {
     else this.button.textContent = formatCall(name, this.args);
     this.button.classList.toggle("has-render", Boolean(crops));
     this.button.title = crops ? formatCall(name, this.args) : "";
-    this.button.setAttribute("aria-label", `Function ${name || "unnamed"}, edit arguments`);
+    this.button.setAttribute(
+      "aria-label",
+      this.editsAsSource ? `Function ${name || "unnamed"}, edit as Typst` : `Function ${name || "unnamed"}, edit arguments`,
+    );
     this.contentDOM.hidden = !this.node.attrs.hasBody && this.node.childCount === 0;
+  }
+
+  /** A named call without a body is edited as Typst source (see the file comment). */
+  private get editsAsSource(): boolean {
+    return Boolean(this.node.attrs.name) && !this.node.attrs.hasBody && this.node.childCount === 0;
+  }
+
+  /** Replaces the call with a raw Typst block holding its source, and opens that block's editor. */
+  private editAsSource(): boolean {
+    const { editor } = this.props;
+    const raw = editor.schema.nodes.rawTypst;
+    const pos = this.props.getPos();
+    if (!raw || typeof pos !== "number") return false;
+    const { id, tight, label } = this.node.attrs as Record<string, unknown>;
+    const node = raw.create({ id, tight, label, source: callSource(String(this.node.attrs.name), this.args) });
+    const tr = editor.state.tr.replaceWith(pos, pos + this.node.nodeSize, node);
+    tr.setSelection(NodeSelection.create(tr.doc, pos));
+    editor.view.dispatch(tr);
+    // The new node's view exists after the dispatch; ask it to open its editor.
+    editor.view.nodeDOM(pos)?.dispatchEvent(new CustomEvent(OPEN_SOURCE_EDITOR));
+    return true;
   }
 
   private open() {
     if (this.form || !this.props.editor.isEditable) return;
+    if (this.editsAsSource && this.editAsSource()) return;
     const form = document.createElement("form");
     form.className = "function-form";
     form.setAttribute("aria-label", "Function call");

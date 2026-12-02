@@ -7,6 +7,10 @@
  * the node is selected, swaps in a textarea. Escape cancels, blur or Mod-Enter
  * commits (inline: Enter commits too). Committing an empty inline node
  * deletes it.
+ *
+ * A block keeps its rendering above the textarea while it is edited, and the
+ * source goes into the document shortly after each pause in typing, so the
+ * rendering follows the edit. Escape puts the original source back.
  */
 import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
@@ -37,6 +41,9 @@ export interface SourceViewOptions {
 /** Custom DOM event asking a source view to open its editor. */
 export const OPEN_SOURCE_EDITOR = "mycel:edit-source";
 
+/** How long typing pauses before a block's source goes into the document (and recompiles). */
+const LIVE_DELAY = 300;
+
 /** Builds a node view renderer for one source atom type. */
 export function sourceNodeView(options: SourceViewOptions): NodeViewRenderer {
   return (props) => new SourceView(props, options);
@@ -61,6 +68,10 @@ class SourceView {
   private crops: readonly RenderCrop[] | undefined;
   /** What an inline `@key` points at (see `References`). */
   private reference: ResolvedReference | undefined;
+  /** The source when the editor opened, put back by Escape. */
+  private original = "";
+  /** Pending live update of a block's source. */
+  private liveTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly props: NodeViewRendererProps,
@@ -75,6 +86,10 @@ class SourceView {
     this.button = doc.createElement("button");
     this.button.type = "button";
     this.button.className = "source-display";
+    // While editing, the rendering above is only to look at: keep the textarea focused.
+    this.button.addEventListener("mousedown", (event) => {
+      if (this.field) event.preventDefault();
+    });
     this.button.addEventListener("click", (event) => {
       // Ctrl/⌘-click on a reference jumps to its target (`References`) instead.
       if ((event.ctrlKey || event.metaKey) && this.reference?.target?.path) return;
@@ -126,17 +141,53 @@ class SourceView {
     field.setAttribute("aria-label", this.options.label);
     field.addEventListener("keydown", (event) => this.onKey(event));
     field.addEventListener("blur", () => this.close(true));
+    if (!this.options.inline) field.addEventListener("input", () => this.scheduleLive());
+    // WebKitGTK and Firefox lack `field-sizing: content`: grow the textarea by hand.
+    if (!CSS.supports("field-sizing", "content")) {
+      const grow = () => {
+        field.style.height = "auto";
+        field.style.height = `${field.scrollHeight + 2}px`;
+      };
+      field.addEventListener("input", grow);
+      queueMicrotask(grow);
+    }
     this.field = field;
-    this.button.hidden = true;
+    this.original = this.source;
+    // A block's rendering stays above the source while it is edited.
+    const keepRender = !this.options.inline && Boolean(this.source && this.crops);
+    this.button.hidden = !keepRender;
+    this.button.tabIndex = keepRender ? -1 : 0;
+    this.dom.classList.toggle("is-editing", true);
     this.dom.append(field);
     field.focus();
     field.select();
   }
 
+  /** Puts the textarea's source into the document after a pause, so the block recompiles. */
+  private scheduleLive() {
+    clearTimeout(this.liveTimer);
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = undefined;
+      const field = this.field;
+      const pos = this.props.getPos();
+      if (!field || typeof pos !== "number" || field.value === this.source) return;
+      const { view } = this.props.editor;
+      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, [this.options.attr]: field.value }));
+    }, LIVE_DELAY);
+  }
+
   private onKey(event: KeyboardEvent) {
+    const field = event.currentTarget;
     if (event.key === "Escape") {
       event.preventDefault();
       this.close(false);
+    } else if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !this.options.inline) {
+      // Code indents with Tab (Shift+Tab, or Escape then Tab, still leaves the field).
+      event.preventDefault();
+      if (field instanceof HTMLTextAreaElement) {
+        field.setRangeText("  ", field.selectionStart, field.selectionEnd, "end");
+        field.dispatchEvent(new Event("input"));
+      }
     } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey || this.options.inline)) {
       event.preventDefault();
       // IME: the Enter that confirms a composition must not commit.
@@ -149,14 +200,20 @@ class SourceView {
   private close(commit: boolean) {
     const field = this.field;
     if (!field) return;
+    clearTimeout(this.liveTimer);
+    this.liveTimer = undefined;
     this.field = undefined;
     field.remove();
     this.button.hidden = false;
+    this.button.tabIndex = 0;
+    this.dom.classList.remove("is-editing");
 
     const { editor } = this.props;
     const pos = this.props.getPos();
     if (typeof pos !== "number") return;
-    const value = field.value;
+    // Escape undoes the live updates too: back to the source the editor opened with.
+    const value = commit ? field.value : this.original;
+    commit ||= value !== this.source;
     const tr = editor.state.tr;
     if (commit && !value.trim() && this.options.inline) {
       tr.delete(pos, pos + this.node.nodeSize);
@@ -190,10 +247,18 @@ class SourceView {
     const refKey = (r: ResolvedReference | undefined) => (r ? `${referenceText(r)}|${r.target?.kind}|${r.target?.detail}` : "");
     const changed =
       node !== this.node || cropsKey(crops) !== cropsKey(this.crops) || refKey(reference) !== refKey(this.reference);
+    const cropsChanged = cropsKey(crops) !== cropsKey(this.crops);
     this.node = node;
     this.crops = crops;
     this.reference = reference;
     if (!this.field && changed) this.render();
+    // While editing, the rendering above the source follows the live updates.
+    else if (this.field && cropsChanged && crops && !this.options.inline) {
+      this.button.replaceChildren(renderElement(crops));
+      this.button.classList.add("has-render");
+      this.button.hidden = false;
+      this.button.tabIndex = -1;
+    }
     return true;
   }
 
@@ -215,6 +280,7 @@ class SourceView {
   }
 
   destroy() {
+    clearTimeout(this.liveTimer);
     this.field = undefined;
   }
 }
