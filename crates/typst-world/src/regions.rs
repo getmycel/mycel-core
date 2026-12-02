@@ -7,7 +7,9 @@
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
+use typst::introspection::{Location, Tag};
 use typst::layout::{Abs, Frame, FrameItem, Point, Rect, Transform};
+use typst::model::OutlineEntry;
 use typst::text::{FontStyle, TextItem};
 use typst::visualize::Paint;
 use typst::syntax::{Source, Span};
@@ -120,9 +122,14 @@ struct Drawn {
     text: Option<TextRun>,
 }
 
-/// Collects the drawn items of `frame` whose spans point into `source`.
 /// Collects the drawn items of `frame` (and the areas of its links into
 /// `links`) whose spans point into `source`.
+///
+/// Items inside an outline entry are left out: an entry repeats a heading's
+/// or a caption's content with the original spans, so a table would
+/// otherwise also "end up" in the list of tables. `entries` holds the outline
+/// entries open at this point (their start tag seen, not their end tag); they
+/// still count towards `all`, the page's drawn area.
 fn collect(
     frame: &Frame,
     ts: Transform,
@@ -130,13 +137,33 @@ fn collect(
     out: &mut Vec<Drawn>,
     all: &mut Option<Bounds>,
     links: &mut Vec<Bounds>,
+    entries: &mut Vec<Location>,
 ) {
     for (pos, item) in frame.items() {
         let at = ts.pre_concat(Transform::translate(pos.x, pos.y));
         let mut text_run = None;
         let (rect, spans): (Rect, Vec<Span>) = match item {
             FrameItem::Group(group) => {
-                collect(&group.frame, at.pre_concat(group.transform), source, out, all, links);
+                collect(&group.frame, at.pre_concat(group.transform), source, out, all, links, entries);
+                continue;
+            }
+            FrameItem::Tag(Tag::Start(elem, _)) => {
+                if let Some(location) = elem.location().filter(|_| elem.is::<OutlineEntry>()) {
+                    entries.push(location);
+                }
+                continue;
+            }
+            FrameItem::Tag(Tag::End(location, ..)) => {
+                entries.retain(|open| open != location);
+                continue;
+            }
+            _ if !entries.is_empty() => {
+                if let FrameItem::Text(text) = item {
+                    let bbox = text.bbox();
+                    if let Some(bounds) = transformed(bbox, at) {
+                        *all = Some(all.map_or(bounds, |b| b.union(bounds)));
+                    }
+                }
                 continue;
             }
             FrameItem::Text(text) => {
@@ -156,7 +183,6 @@ fn collect(
                 links.extend(transformed(Rect { min: Point::zero(), max: size.to_point() }, at));
                 continue;
             }
-            FrameItem::Tag(_) => continue,
         };
         let Some(bounds) = transformed(rect, at) else { continue };
         *all = Some(all.map_or(bounds, |b| b.union(bounds)));
@@ -190,7 +216,7 @@ pub(crate) fn regions(
     for (index, page) in pages.iter().enumerate() {
         let mut drawn = Vec::new();
         let mut all = None;
-        collect(&page.frame, Transform::identity(), source, &mut drawn, &mut all, &mut Vec::new());
+        collect(&page.frame, Transform::identity(), source, &mut drawn, &mut all, &mut Vec::new(), &mut Vec::new());
         let Some(column) = all else { continue };
         for (rects, &(start, end)) in result.iter_mut().zip(ranges) {
             let inside = drawn
@@ -242,7 +268,7 @@ pub(crate) fn texts(
         .iter()
         .map(|page| {
             let (mut drawn, mut links) = (Vec::new(), Vec::new());
-            collect(&page.frame, Transform::identity(), source, &mut drawn, &mut None, &mut links);
+            collect(&page.frame, Transform::identity(), source, &mut drawn, &mut None, &mut links, &mut Vec::new());
             (drawn, links)
         })
         .unzip();

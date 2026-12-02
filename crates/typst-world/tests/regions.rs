@@ -167,3 +167,14 @@ fn texts_should_give_a_figure_reference_as_printed() {
 
     assert_eq!(texts[0].text, "Table 1");
 }
+
+#[test]
+fn regions_should_skip_the_list_of_tables_copy_of_a_caption() {
+    // The outline entry repeats the caption with its original spans; the
+    // table's region must still be only where the table is.
+    let doc = "#outline(target: figure.where(kind: table))\n\n#pagebreak()\n\n#figure(table(columns: 2)[a][b], caption: [Barriers])";
+    let engine = engine_with_doc(doc);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#figure(table(columns: 2)[a][b], caption: [Barriers])")], 0.0));
+    assert_eq!(rect.page, 1, "the figure's own page, not the outline's");
+}
