@@ -210,7 +210,7 @@ class SourceView {
     field.rows = 1;
     field.setAttribute("aria-label", this.options.label);
     field.addEventListener("keydown", (event) => this.onKey(event));
-    field.addEventListener("blur", () => this.close(true));
+    field.addEventListener("blur", () => this.close("blur"));
     if (!this.options.inline) field.addEventListener("input", () => this.scheduleLive());
     // WebKitGTK and Firefox lack `field-sizing: content`: grow the textarea by hand.
     if (!CSS.supports("field-sizing", "content")) {
@@ -251,7 +251,7 @@ class SourceView {
     const field = event.currentTarget;
     if (event.key === "Escape") {
       event.preventDefault();
-      this.close(false);
+      this.close("cancel");
     } else if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !this.options.inline) {
       // Code indents with Tab (Shift+Tab, or Escape then Tab, still leaves the field).
       event.preventDefault();
@@ -263,12 +263,20 @@ class SourceView {
       event.preventDefault();
       // IME: the Enter that confirms a composition must not commit.
       if (event.isComposing || event.keyCode === 229) return;
-      this.close(true);
+      this.close("finish");
     }
   }
 
-  /** Closes the editor, committing its value or not, and returns focus to the document. */
-  private close(commit: boolean) {
+  /**
+   * Closes the editor:
+   * - `cancel` (Escape) puts the original source back and selects the node;
+   * - `finish` (Mod-Enter, inline Enter) commits and moves the caret on: after
+   *   an inline node, or into an empty paragraph below a block (reused when
+   *   one is there, so it doesn't add lines each time);
+   * - `blur` (focus went elsewhere) commits and leaves the selection and
+   *   focus where the user put them.
+   */
+  private close(how: "cancel" | "finish" | "blur") {
     const field = this.field;
     if (!field) return;
     clearTimeout(this.liveTimer);
@@ -284,22 +292,20 @@ class SourceView {
     const pos = this.props.getPos();
     if (typeof pos !== "number") return;
     // Escape undoes the live updates too: back to the source the editor opened with.
-    const value = commit ? field.value : this.original;
-    commit ||= value !== this.source;
+    const value = how === "cancel" ? this.original : field.value;
     const tr = editor.state.tr;
-    if (commit && !value.trim() && this.options.inline) {
+    if (how !== "cancel" && !value.trim() && this.options.inline) {
       tr.delete(pos, pos + this.node.nodeSize);
       tr.setSelection(TextSelection.create(tr.doc, pos));
     } else {
-      if (commit && value !== this.source) {
-        tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, [this.options.attr]: value });
-      }
-      // Caret right after the node, so typing continues naturally. For a block,
-      // that's an empty paragraph below it (reused if one is already there).
+      if (value !== this.source) tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, [this.options.attr]: value });
       const after = pos + this.node.nodeSize;
-      if (this.options.inline) {
+      if (how === "cancel") {
+        // Back on the node, as before it was opened (Enter opens it again).
+        tr.setSelection(NodeSelection.create(tr.doc, pos));
+      } else if (how === "finish" && this.options.inline) {
         tr.setSelection(TextSelection.create(tr.doc, after));
-      } else {
+      } else if (how === "finish") {
         const next = tr.doc.resolve(after).nodeAfter;
         if (!next?.isTextblock || next.content.size > 0) {
           const paragraph = editor.schema.nodes.paragraph?.create();
@@ -308,8 +314,8 @@ class SourceView {
         tr.setSelection(TextSelection.near(tr.doc.resolve(after + 1)));
       }
     }
-    editor.view.dispatch(tr);
-    editor.view.focus();
+    if (tr.docChanged || how !== "blur") editor.view.dispatch(tr);
+    if (how !== "blur") editor.view.focus();
   }
 
   update(node: PmNode, decorations: readonly Decoration[]): boolean {
