@@ -61,9 +61,20 @@ pub mod mark {
     pub const STRIKE: &str = "strike";
     /// Inline code.
     pub const CODE: &str = "code";
+    /// Text colour, `#text(<color>)[..]`; attribute `color` (Typst code, e.g. `purple`).
+    pub const COLOR: &str = "color";
+    /// `#highlight[..]`; optional attribute `fill` (Typst code).
+    pub const HIGHLIGHT: &str = "highlight";
+    /// `#smallcaps[..]`.
+    pub const SMALLCAPS: &str = "smallcaps";
+    /// Subscript, `#sub[..]`.
+    pub const SUB: &str = "sub";
+    /// Superscript, `#super[..]`.
+    pub const SUPER: &str = "super";
 
     /// Nesting order when serializing: earlier marks wrap later ones.
-    pub(crate) const ORDER: [&str; 6] = [LINK, BOLD, ITALIC, UNDERLINE, STRIKE, CODE];
+    pub(crate) const ORDER: [&str; 11] =
+        [LINK, BOLD, ITALIC, UNDERLINE, STRIKE, COLOR, HIGHLIGHT, SMALLCAPS, SUB, SUPER, CODE];
 }
 
 /// A node of the document tree.
@@ -193,6 +204,18 @@ impl Mark {
         let mut attrs = Map::new();
         attrs.insert("href".into(), Value::String(href.into()));
         Self { kind: mark::LINK.into(), attrs }
+    }
+
+    /// A mark with one string attribute (`color` of a colour mark, say).
+    pub fn with_attr(kind: &str, key: &str, value: impl Into<String>) -> Self {
+        let mut attrs = Map::new();
+        attrs.insert(key.into(), Value::String(value.into()));
+        Self { kind: kind.into(), attrs }
+    }
+
+    /// A string attribute.
+    pub fn attr_str(&self, key: &str) -> Option<&str> {
+        self.attrs.get(key).and_then(Value::as_str)
     }
 
     /// The link target, for link marks.

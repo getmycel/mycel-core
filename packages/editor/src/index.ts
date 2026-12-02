@@ -18,3 +18,4 @@ export * from "./reference-menu";
 export * from "./trigger-menu";
 export * from "./page-links";
 export * from "./heading-look";
+export * from "./style-marks";

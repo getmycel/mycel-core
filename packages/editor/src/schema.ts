@@ -19,6 +19,7 @@ import {
 import { functionNodeView } from "./function-view";
 import { MycelImage, type ResolveImage } from "./image";
 import { rawDisplay } from "./raw-kind";
+import { InlineCalls, TypstColor, TypstHighlight, TypstSmallcaps, TypstSub, TypstSuper } from "./style-marks";
 import { openSelectedSource, sourceNodeView } from "./source-view";
 import Bold from "@tiptap/extension-bold";
 import Code from "@tiptap/extension-code";
@@ -314,6 +315,12 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
     // unlike Tiptap's default, code excludes nothing.
     Code.extend({ excludes: "" }),
     MycelStrike,
+    TypstColor,
+    TypstHighlight,
+    TypstSmallcaps,
+    TypstSub,
+    TypstSuper,
+    InlineCalls,
     TaskList,
     TaskItem.configure({ nested: true }),
     MycelImage.configure({ resolve: resolveImage }),

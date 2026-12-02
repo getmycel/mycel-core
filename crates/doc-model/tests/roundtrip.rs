@@ -371,3 +371,61 @@ fn tiptap_output_should_serialize_like_the_original() {
     }
     assert!(checked > 0);
 }
+
+// ---- style marks (colour, highlight, small caps, sub/superscript) ----------
+
+fn first_text_marks(source: &str) -> Vec<Mark> {
+    let blocks = from_typst(source);
+    let para = &blocks.content[0];
+    para.content.iter().find(|n| n.kind == kind::TEXT).map(|n| n.marks.clone()).unwrap_or_default()
+}
+
+#[test]
+fn importer_should_read_a_coloured_text_call_as_a_colour_mark() {
+    assert_eq!(first_text_marks("#text(purple)[hello]"), vec![Mark::with_attr(mark::COLOR, "color", "purple")]);
+}
+
+#[test]
+fn importer_should_read_a_fill_argument_as_a_colour_mark() {
+    assert_eq!(
+        first_text_marks("#text(fill: rgb(\"#ff0000\"))[hello]"),
+        vec![Mark::with_attr(mark::COLOR, "color", "rgb(\"#ff0000\")")]
+    );
+}
+
+#[test]
+fn importer_should_keep_a_sized_text_call_as_raw_typst() {
+    let blocks = from_typst("a #text(12pt)[hello] b");
+    assert!(blocks.content[0].content.iter().any(|n| n.kind == kind::RAW_INLINE && n.attrs.get("source").and_then(|v| v.as_str()) == Some("#text(12pt)[hello]")));
+}
+
+#[test]
+fn importer_should_read_highlight_smallcaps_sub_and_super_as_marks() {
+    assert_eq!(first_text_marks("#highlight[a]"), vec![Mark::new(mark::HIGHLIGHT)]);
+    assert_eq!(first_text_marks("#highlight(fill: aqua)[a]"), vec![Mark::with_attr(mark::HIGHLIGHT, "fill", "aqua")]);
+    assert_eq!(first_text_marks("#smallcaps[a]"), vec![Mark::new(mark::SMALLCAPS)]);
+    assert_eq!(first_text_marks("#sub[a]"), vec![Mark::new(mark::SUB)]);
+    assert_eq!(first_text_marks("#super[a]"), vec![Mark::new(mark::SUPER)]);
+}
+
+#[test]
+fn serializer_should_write_style_marks_as_calls() {
+    let colored = Node::text("hi", vec![Mark::with_attr(mark::COLOR, "color", "purple")]);
+    let filled = Node::text("x", vec![Mark::with_attr(mark::HIGHLIGHT, "fill", "aqua")]);
+    let source = typ(&doc(vec![para(vec![colored, text(" "), filled, text(" "), marked("y", &[mark::SUPER])])]));
+    assert_eq!(source.trim_end(), "#text(purple)[hi] #highlight(fill: aqua)[x] #super[y]");
+}
+
+#[test]
+fn style_marks_should_round_trip_through_typst() {
+    assert_typst_round_trip(
+        "Plain #text(purple)[coloured *bold*] and #highlight[marked], #smallcaps[Caps], H#sub[2]O, x#super[2], #text(fill: rgb(\"#1e88e5\"))[blue].",
+    );
+}
+
+#[test]
+fn adjacent_runs_in_different_colours_should_stay_apart() {
+    let red = Node::text("a", vec![Mark::with_attr(mark::COLOR, "color", "red")]);
+    let blue = Node::text("b", vec![Mark::with_attr(mark::COLOR, "color", "blue")]);
+    assert_blocks_round_trip(&doc(vec![para(vec![red, blue])]));
+}

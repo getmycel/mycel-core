@@ -280,29 +280,47 @@
       ]
     },
     {
-      "type": "paragraph",
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": "title",
+            "value": "\"Example Theorem\""
+          }
+        ],
+        "hasBody": true,
+        "label": "<th:example>",
+        "name": "theorem",
+        "tight": true
+      },
       "content": [
         {
-          "type": "rawInline",
-          "attrs": {
-            "source": "#theorem(title: \"Example Theorem\")[\n  This is an example theorem.\n]"
-          }
-        },
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "This is an example theorem."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "functionBlock",
+      "attrs": {
+        "args": [],
+        "hasBody": true,
+        "name": "proof"
+      },
+      "content": [
         {
-          "type": "rawInline",
-          "attrs": {
-            "source": "<th:example>"
-          }
-        },
-        {
-          "type": "text",
-          "text": " "
-        },
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "#proof[\n  This is the proof of the example theorem.\n]"
-          }
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "This is the proof of the example theorem."
+            }
+          ]
         }
       ]
     },

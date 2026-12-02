@@ -590,8 +590,42 @@ fn inline_into(nodes: &[&SyntaxNode], marks: &[Mark], out: &mut Vec<Node>) {
     }
 }
 
+/// Typst's named colours.
+const COLOR_NAMES: [&str; 18] = [
+    "black", "gray", "silver", "white", "navy", "blue", "aqua", "teal", "eastern", "purple", "fuchsia", "maroon", "red",
+    "orange", "yellow", "olive", "green", "lime",
+];
+
+/// Whether `code` is a colour: a named colour, a colour constructor
+/// (`rgb(..)`, `luma(..)`, …) or a method on a colour (`purple.darken(20%)`).
+/// `#text(..)` also takes sizes and fonts positionally, so only these count.
+fn is_color(code: &str) -> bool {
+    let root = typst_syntax::parse_code(code);
+    let Some(expr) = root.children().find_map(SyntaxNode::cast::<ast::Expr>) else { return false };
+    if src(expr.to_untyped()).trim() != code.trim() {
+        return false;
+    }
+    colorish(expr)
+}
+
+/** A named colour, a colour constructor call, or a method call on either. */
+fn colorish(expr: ast::Expr<'_>) -> bool {
+    match expr {
+        ast::Expr::Ident(ident) => COLOR_NAMES.contains(&ident.as_str()),
+        ast::Expr::FuncCall(call) => match call.callee() {
+            ast::Expr::Ident(ident) => matches!(ident.as_str(), "rgb" | "luma" | "cmyk" | "oklab" | "oklch"),
+            ast::Expr::FieldAccess(access) => {
+                colorish(access.target()) || matches!(access.target(), ast::Expr::Ident(ident) if ident.as_str() == "color")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// `#strong[..]`, `#emph[..]`, `#underline[..]`, `#strike[..]`,
-/// `#link("..")[..]` and `#raw("..")` become marks.
+/// `#link("..")[..]`, `#raw("..")`, a coloured `#text(..)[..]`,
+/// `#highlight[..]`, `#smallcaps[..]`, `#sub[..]` and `#super[..]` become marks.
 fn inline_call(expr: &SyntaxNode, marks: &[Mark], out: &mut Vec<Node>) -> bool {
     let Some(call) = expr.cast::<ast::FuncCall>() else { return false };
     let ast::Expr::Ident(callee) = call.callee() else { return false };
@@ -601,6 +635,16 @@ fn inline_call(expr: &SyntaxNode, marks: &[Mark], out: &mut Vec<Node>) -> bool {
         ("emph", [], [_]) => Mark::new(mark::ITALIC),
         ("underline", [], [_]) => Mark::new(mark::UNDERLINE),
         ("strike", [], [_]) => Mark::new(mark::STRIKE),
+        ("text", [FnArg { name, value }], [_]) if name.as_deref().is_none_or(|n| n == "fill") && is_color(value) => {
+            Mark::with_attr(mark::COLOR, "color", value.trim())
+        }
+        ("highlight", [], [_]) => Mark::new(mark::HIGHLIGHT),
+        ("highlight", [FnArg { name: Some(name), value }], [_]) if name == "fill" => {
+            Mark::with_attr(mark::HIGHLIGHT, "fill", value.trim())
+        }
+        ("smallcaps", [], [_]) => Mark::new(mark::SMALLCAPS),
+        ("sub", [], [_]) => Mark::new(mark::SUB),
+        ("super", [], [_]) => Mark::new(mark::SUPER),
         ("link", [FnArg { name: None, value }], [_]) => match parse_str(value) {
             Some(href) => Mark::link(href),
             None => return false,

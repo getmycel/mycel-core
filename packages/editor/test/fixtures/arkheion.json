@@ -505,46 +505,40 @@
       ]
     },
     {
-      "type": "paragraph",
-      "content": [
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "#figure(\n  table(\n    align: center,\n    columns: (auto, auto),\n    row-gutter: (2pt, auto),\n    stroke: 0.5pt,\n    inset: 5pt,\n    [header 1], [header 2],\n    [cell 1], [cell 2],\n    [cell 3], [cell 4],\n  ),\n  caption: [#lorem(5)]\n)"
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "table(\n    align: center,\n    columns: (auto, auto),\n    row-gutter: (2pt, auto),\n    stroke: 0.5pt,\n    inset: 5pt,\n    [header 1], [header 2],\n    [cell 1], [cell 2],\n    [cell 3], [cell 4],\n  )"
+          },
+          {
+            "name": "caption",
+            "value": "[#lorem(5)]"
           }
-        },
-        {
-          "type": "text",
-          "text": " "
-        },
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "<table>"
-          }
-        }
-      ]
+        ],
+        "hasBody": false,
+        "label": "<table>",
+        "name": "figure"
+      }
     },
     {
-      "type": "paragraph",
-      "content": [
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "#figure(\n  image(\"image.png\", width: 30%),\n  caption: [#lorem(7)]\n)"
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "image(\"image.png\", width: 30%)"
+          },
+          {
+            "name": "caption",
+            "value": "[#lorem(7)]"
           }
-        },
-        {
-          "type": "text",
-          "text": " "
-        },
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "<figure>"
-          }
-        }
-      ]
+        ],
+        "hasBody": false,
+        "label": "<figure>",
+        "name": "figure"
+      }
     },
     {
       "type": "paragraph",

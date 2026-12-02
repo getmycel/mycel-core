@@ -371,25 +371,26 @@
       ]
     },
     {
-      "type": "paragraph",
-      "content": [
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "#figure(\n  table(\n    align: left,\n    columns: 2,\n    table.hline(),\n    [Error type], [Example],\n    table.hline(),\n    [Take smaller], [63 - 44 = 21],\n    [Always borrow], [96 - 42 = 34],\n    [0 - N = N], [70 - 47 = 37],\n    [0 - N = 0], [70 - 47 = 30],\n    table.hline(),\n  ),\n  caption: [Sample table title.],\n  kind: table,\n)"
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "table(\n    align: left,\n    columns: 2,\n    table.hline(),\n    [Error type], [Example],\n    table.hline(),\n    [Take smaller], [63 - 44 = 21],\n    [Always borrow], [96 - 42 = 34],\n    [0 - N = N], [70 - 47 = 37],\n    [0 - N = 0], [70 - 47 = 30],\n    table.hline(),\n  )"
+          },
+          {
+            "name": "caption",
+            "value": "[Sample table title.]"
+          },
+          {
+            "name": "kind",
+            "value": "table"
           }
-        },
-        {
-          "type": "text",
-          "text": " "
-        },
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "<sample-table>"
-          }
-        }
-      ]
+        ],
+        "hasBody": false,
+        "label": "<sample-table>",
+        "name": "figure"
+      }
     },
     {
       "type": "heading",
@@ -423,25 +424,26 @@
       ]
     },
     {
-      "type": "paragraph",
-      "content": [
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "#figure(\n  rect(stroke: 0.5pt, inset: 3pt)[CoGNiTiVe ScIeNcE],\n  caption: [This is a figure.],\n  kind: image,\n)"
+      "type": "functionBlock",
+      "attrs": {
+        "args": [
+          {
+            "name": null,
+            "value": "rect(stroke: 0.5pt, inset: 3pt)[CoGNiTiVe ScIeNcE]"
+          },
+          {
+            "name": "caption",
+            "value": "[This is a figure.]"
+          },
+          {
+            "name": "kind",
+            "value": "image"
           }
-        },
-        {
-          "type": "text",
-          "text": " "
-        },
-        {
-          "type": "rawInline",
-          "attrs": {
-            "source": "<sample-figure>"
-          }
-        }
-      ]
+        ],
+        "hasBody": false,
+        "label": "<sample-figure>",
+        "name": "figure"
+      }
     },
     {
       "type": "heading",

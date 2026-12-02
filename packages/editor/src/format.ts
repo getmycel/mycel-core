@@ -7,7 +7,7 @@ import { type Editor, Extension, getMarkRange } from "@tiptap/core";
 import { type EditorState, TextSelection } from "@tiptap/pm/state";
 
 /** Marks the bubble menu toggles, in its order. */
-export const FORMAT_MARKS = ["bold", "italic", "underline", "strike", "code"] as const;
+export const FORMAT_MARKS = ["bold", "italic", "underline", "strike", "highlight", "code"] as const;
 export type FormatMark = (typeof FORMAT_MARKS)[number];
 
 /** What the selection looks like, for the bubble menu. */
@@ -18,6 +18,8 @@ export interface FormatState {
   active: Record<FormatMark, boolean>;
   /** The `href` of the link at the selection, if any. */
   link: string | null;
+  /** The selection's text colour (Typst code, e.g. `purple`), if it has one. */
+  color: string | null;
   /** The selection is a caret (nothing selected). */
   empty: boolean;
   from: number;
@@ -38,10 +40,12 @@ export function formatState(editor: Editor): FormatState {
     FORMAT_MARKS.map((mark) => [mark, editor.isActive(mark)]),
   ) as Record<FormatMark, boolean>;
   const href: unknown = editor.getAttributes("link").href;
+  const color: unknown = editor.getAttributes("color").color;
   return {
     canFormat,
     active,
     link: typeof href === "string" && editor.isActive("link") ? href : null,
+    color: typeof color === "string" && editor.isActive("color") ? color : null,
     empty: selection.empty,
     from: selection.from,
     to: selection.to,

@@ -444,6 +444,17 @@ impl Writer {
             }
             mark::UNDERLINE => self.wrap("underline", children),
             mark::STRIKE => self.wrap("strike", children),
+            mark::COLOR => match mark.attr_str("color") {
+                Some(color) => self.wrap_call(&format!("#text({color})["), children),
+                None => self.inline_items(children, next),
+            },
+            mark::HIGHLIGHT => match mark.attr_str("fill") {
+                Some(fill) => self.wrap_call(&format!("#highlight(fill: {fill})["), children),
+                None => self.wrap("highlight", children),
+            },
+            mark::SMALLCAPS => self.wrap("smallcaps", children),
+            mark::SUB => self.wrap("sub", children),
+            mark::SUPER => self.wrap("super", children),
             mark::CODE => {
                 let text = plain_text(children);
                 if text.is_empty() || text.contains('`') {
@@ -474,7 +485,12 @@ impl Writer {
 
     /// `#func[children]`.
     fn wrap(&mut self, func: &str, children: &[Inline<'_>]) {
-        self.code(&format!("#{func}["));
+        self.wrap_call(&format!("#{func}["), children);
+    }
+
+    /// `head` (a call up to its body's `[`), then `children]`.
+    fn wrap_call(&mut self, head: &str, children: &[Inline<'_>]) {
+        self.code(head);
         // The start of a content block parses like the start of a line.
         self.line_start = true;
         self.inline_items(children, Some(']'));
