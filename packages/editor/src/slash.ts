@@ -111,6 +111,56 @@ export function templateFunctionItem(fn: PackageFunction): SlashItem {
   };
 }
 
+/** A slash command a plugin adds (its `[[tool.mycel.commands]]` entry). */
+export interface PluginCommandSpec {
+  name: string;
+  label: string;
+  description: string | null;
+  /** The package function the command calls. */
+  call: string;
+  args: readonly { name: string; type: string; positional: boolean; placeholder: string | null }[];
+}
+
+/** A Typst value for a command argument of `type`, starting from its placeholder. */
+function argValue(type: string, placeholder: string | null): string {
+  switch (type) {
+    case "number":
+      return placeholder && Number.isFinite(Number(placeholder)) ? placeholder : "0";
+    case "bool":
+      return placeholder === "true" ? "true" : "false";
+    case "content":
+      return `[${placeholder ?? ""}]`;
+    default:
+      return JSON.stringify(placeholder ?? "");
+  }
+}
+
+/**
+ * The Typst a plugin command inserts: the import of its function from the
+ * plugin's package and a call with the command's arguments, e.g.
+ * `#import "@mycel/github-card:0.1.0": repo-card` then `#repo-card("typst/typst")`.
+ */
+export function pluginCallSource(spec: string, command: PluginCommandSpec): string {
+  const args = command.args.map((a) => (a.positional ? "" : `${a.name}: `) + argValue(a.type, a.placeholder));
+  return `#import "${spec}": ${command.call}\n#${command.call}(${args.join(", ")})`;
+}
+
+/**
+ * A slash item for a plugin command. It inserts a raw Typst block with the
+ * import and the call (see `pluginCallSource`), so it renders at once and is
+ * edited as source like any rendered call.
+ */
+export function pluginCommandItem(spec: string, command: PluginCommandSpec): SlashItem {
+  return {
+    id: `plugin:${spec}:${command.name}`,
+    label: command.label,
+    hint: "plugin",
+    keywords: `plugin ${command.name} ${command.call} ${(command.description ?? "").slice(0, 80)}`,
+    run: (e) =>
+      e.chain().focus().insertContent({ type: "rawTypst", attrs: { source: pluginCallSource(spec, command) } }).run(),
+  };
+}
+
 /** Functions already called in the document (e.g. a template's `#slide`), offered for reuse. */
 function usedFunctionItems(state: EditorState, limit = 20): SlashItem[] {
   const seen = new Map<string, boolean>();
