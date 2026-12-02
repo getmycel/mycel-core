@@ -31,6 +31,14 @@ export type Request =
   /** A font family the document names but the engine lacks (lowercase, e.g. `tex gyre termes`). */
   | { type: "font"; family: string };
 
+/** A compile for Typst's HTML target (see `MycelEngine.html`). */
+export interface HtmlOutput {
+  /** The page, or `null` if the HTML compile or export failed. */
+  html: string | null;
+  /** Errors and warnings, including what HTML export ignored. */
+  diagnostics: Diagnostic[];
+}
+
 export interface CompileOutput {
   /** Whether a document was produced; if not, keep showing the previous one. */
   ok: boolean;
@@ -441,6 +449,7 @@ export interface EngineCore {
   ): Promise<{ entrypoint: string; source: string; files: string[]; requests: Request[] }>;
   templateFile(spec: string, path: string): Promise<Uint8Array | undefined>;
   pdf(): Promise<Uint8Array>;
+  html(): Promise<HtmlOutput>;
   blocksToTypst(doc: BlockDoc): Promise<Serialized>;
   typstToBlocks(source: string): Promise<BlockDoc>;
   /** See `highlightTypst`. */
@@ -478,6 +487,7 @@ export function wasmCore(): EngineCore {
     templateStarter: async (spec) => JSON.parse(inner.templateStarter(spec)),
     templateFile: async (spec, path) => inner.templateFile(spec, path),
     pdf: async () => inner.pdf(),
+    html: async () => JSON.parse(inner.html()),
     blocksToTypst: async (doc) => blocksToTypst(doc),
     typstToBlocks: async (source) => typstToBlocks(source),
     highlight: async (source, math) => highlightTypst(source, math),
@@ -631,6 +641,15 @@ export class MycelEngine {
 
   pdf(): Promise<Uint8Array> {
     return this.core.pdf();
+  }
+
+  /**
+   * The project compiled for Typst's HTML target, as one page. Experimental
+   * in Typst: page setup and placement are ignored (listed as warnings), and
+   * the markup may change between Typst versions.
+   */
+  html(): Promise<HtmlOutput> {
+    return this.core.html();
   }
 
   /**

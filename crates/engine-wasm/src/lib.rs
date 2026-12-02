@@ -211,6 +211,15 @@ impl WasmEngine {
     pub fn pdf(&self) -> Result<Vec<u8>, JsError> {
         self.engine.pdf().map_err(js_error)
     }
+
+    /// Compile for Typst's HTML target: the JSON form of `HtmlOutput`
+    /// (`{"html": "<!DOCTYPE html>…" | null, "diagnostics": [...]}`).
+    ///
+    /// # Errors
+    /// Fails only if the result can't be serialized.
+    pub fn html(&mut self) -> Result<String, JsError> {
+        serde_json::to_string(&self.engine.html()).map_err(js_error)
+    }
 }
 
 impl Default for WasmEngine {
