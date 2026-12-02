@@ -4,6 +4,7 @@
 //! produced (a citation as the bibliography style formats it, a heading
 //! with its number).
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use typst::layout::{Abs, Frame, FrameItem, Point, Rect, Transform};
 use typst::model::OutlineEntry;
 use typst::text::{FontStyle, TextItem};
 use typst::visualize::Paint;
-use typst::syntax::{Source, Span};
+use typst::syntax::{FileId, LinkedNode, Source, Span};
 
 /// A rectangle on a page of the compiled document, in points from the page's
 /// top left corner (the units of the page SVG's `viewBox`).
@@ -122,6 +123,38 @@ struct Drawn {
     text: Option<TextRun>,
 }
 
+/// The source range of every span in one file, found in one walk of its
+/// syntax tree. `Source::find` walks the tree from the root for each span,
+/// which for a long page (a few hundred thousand glyphs) took seconds.
+pub(crate) struct SpanIndex {
+    id: FileId,
+    ranges: HashMap<Span, Range<usize>>,
+}
+
+impl SpanIndex {
+    pub(crate) fn new(source: &Source) -> Self {
+        fn walk(node: &LinkedNode, ranges: &mut HashMap<Span, Range<usize>>) {
+            if !node.span().is_detached() {
+                ranges.entry(node.span()).or_insert_with(|| node.range());
+            }
+            for child in node.children() {
+                walk(&child, ranges);
+            }
+        }
+        let mut ranges = HashMap::new();
+        walk(&LinkedNode::new(source.root()), &mut ranges);
+        Self { id: source.id(), ranges }
+    }
+
+    /// The range `span` covers, if it is in this file.
+    pub(crate) fn range(&self, span: Span) -> Option<Range<usize>> {
+        if span.id() != Some(self.id) {
+            return None;
+        }
+        self.ranges.get(&span).cloned()
+    }
+}
+
 /// Collects the drawn items of `frame` (and the areas of its links into
 /// `links`) whose spans point into `source`.
 ///
@@ -133,7 +166,7 @@ struct Drawn {
 fn collect(
     frame: &Frame,
     ts: Transform,
-    source: &Source,
+    source: &SpanIndex,
     out: &mut Vec<Drawn>,
     all: &mut Option<Bounds>,
     links: &mut Vec<Bounds>,
@@ -187,10 +220,7 @@ fn collect(
         let Some(bounds) = transformed(rect, at) else { continue };
         *all = Some(all.map_or(bounds, |b| b.union(bounds)));
         // A text run's glyphs usually come from one or a few spans; resolve each once.
-        let mut ranges = spans
-            .iter()
-            .filter(|span| span.id() == Some(source.id()))
-            .filter_map(|span| source.find(*span).map(|node| node.range()));
+        let mut ranges = spans.iter().filter_map(|span| source.range(*span));
         let range = ranges.next().map(|first| ranges.fold(first, |acc, r| acc.start.min(r.start)..acc.end.max(r.end)));
         // Items from elsewhere (a package's function, template code) are kept
         // too: `regions` falls back on them for a call that draws nothing of
@@ -228,11 +258,12 @@ pub(crate) fn regions(
     ranges: &[(usize, usize)],
     pad: f64,
 ) -> Vec<Vec<PageRect>> {
+    let index = SpanIndex::new(source);
     let pages: Vec<PageItems> = pages
         .iter()
         .map(|page| {
             let (mut drawn, mut column) = (Vec::new(), None);
-            collect(&page.frame, Transform::identity(), source, &mut drawn, &mut column, &mut Vec::new(), &mut Vec::new());
+            collect(&page.frame, Transform::identity(), &index, &mut drawn, &mut column, &mut Vec::new(), &mut Vec::new());
             PageItems { drawn, column, height: page.frame.height() }
         })
         .collect();
@@ -366,13 +397,14 @@ pub(crate) fn texts(
     ranges: &[(usize, usize)],
     anchors: &[Option<Anchor>],
 ) -> Vec<RangeText> {
+    let index = SpanIndex::new(source);
     // Runs inside each range, in reading order, with their page.
     let mut found: Vec<Vec<(usize, &Drawn)>> = vec![Vec::new(); ranges.len()];
     let (drawn, links): (Vec<Vec<Drawn>>, Vec<Vec<Bounds>>) = pages
         .iter()
         .map(|page| {
             let (mut drawn, mut links) = (Vec::new(), Vec::new());
-            collect(&page.frame, Transform::identity(), source, &mut drawn, &mut None, &mut links, &mut Vec::new());
+            collect(&page.frame, Transform::identity(), &index, &mut drawn, &mut None, &mut links, &mut Vec::new());
             (drawn, links)
         })
         .unzip();
