@@ -297,3 +297,37 @@ describe("library", () => {
     });
   });
 });
+
+describe("plugins and allowed hosts", () => {
+  const card = {
+    spec: "@preview/cards:0.1.0",
+    description: "Cards",
+    hosts: ["API.Example.com"],
+    commands: [{ name: "card", label: "A card", description: null, call: "card", args: [] }],
+  };
+
+  test("should_keep_installed_plugins_with_lowercased_hosts_across_reopening", async () => {
+    const storage = memoryStorage();
+    const ws = await Workspace.open(storage, () => 7);
+    ws.installPlugin(card);
+    await ws.close();
+    const again = await Workspace.open(storage);
+    expect(again.plugins()).toEqual([{ ...card, hosts: ["api.example.com"], installedAt: 7 }]);
+    again.removePlugin(card.spec);
+    expect(again.plugins()).toEqual([]);
+  });
+
+  test("should_allow_and_forget_hosts_and_tell_observers", async () => {
+    const ws = await Workspace.open(memoryStorage());
+    let changes = 0;
+    const stop = ws.observePermissions(() => changes++);
+    ws.allowHost("Data.Example.org");
+    ws.installPlugin(card);
+    expect(ws.allowedHosts()).toEqual(["data.example.org"]);
+    ws.forgetHost("data.example.org");
+    expect(ws.allowedHosts()).toEqual([]);
+    stop();
+    ws.allowHost("x.example");
+    expect(changes).toBe(3);
+  });
+});

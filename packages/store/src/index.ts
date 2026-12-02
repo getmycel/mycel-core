@@ -181,6 +181,32 @@ export interface LibraryFont {
   addedAt: number;
 }
 
+/** A slash command an installed plugin adds (from its `[tool.mycel]` manifest). */
+export interface PluginCommandInfo {
+  name: string;
+  label: string;
+  description: string | null;
+  /** The package function it inserts a call to. */
+  call: string;
+  args: { name: string; type: string; positional: boolean; placeholder: string | null }[];
+}
+
+/**
+ * A plugin the user installed in the workspace (built-in plugins aren't
+ * listed): a Typst package with a `[tool.mycel]` manifest, from Universe
+ * (`@preview/…`) or the library (`@local/…`). Its manifest is kept here, so
+ * the slash menu and the fetch allowlist work without fetching it again.
+ */
+export interface InstalledPlugin {
+  spec: string;
+  description: string | null;
+  /** Hosts the user granted it at install time (its `permissions.http`). */
+  hosts: string[];
+  commands: PluginCommandInfo[];
+  /** Milliseconds since the epoch. */
+  installedAt: number;
+}
+
 const INDEX = "mycel-index";
 
 /** Index entries written before folders existed lack the tree fields. */
@@ -221,6 +247,10 @@ export class Workspace {
     private readonly library: Y.Map<LibraryPackage>,
     /** Font asset key → the font (see `LibraryFont`). */
     private readonly fontLibrary: Y.Map<LibraryFont>,
+    /** Package spec → an installed plugin (see `InstalledPlugin`). */
+    private readonly pluginList: Y.Map<InstalledPlugin>,
+    /** Host → when the user allowed documents to fetch from it. */
+    private readonly hostList: Y.Map<number>,
     private readonly closeIndex: () => Promise<void>,
     private readonly now: () => number,
   ) {}
@@ -237,6 +267,8 @@ export class Workspace {
       index.getMap<string[]>("pageLinks"),
       index.getMap<LibraryPackage>("library"),
       index.getMap<LibraryFont>("fonts"),
+      index.getMap<InstalledPlugin>("plugins"),
+      index.getMap<number>("allowedHosts"),
       close,
       now,
     );
@@ -375,6 +407,49 @@ export class Workspace {
   /** Remove a font from the library. */
   removeFont(key: string): void {
     this.fontLibrary.delete(key);
+  }
+
+  /** The installed plugins, by spec. */
+  plugins(): InstalledPlugin[] {
+    return [...this.pluginList.values()].sort((a, b) => a.spec.localeCompare(b.spec));
+  }
+
+  /** Install a plugin with the hosts the user approved, replacing one with the same spec. */
+  installPlugin(plugin: Omit<InstalledPlugin, "installedAt">): InstalledPlugin {
+    const entry = { ...plugin, hosts: plugin.hosts.map((h) => h.toLowerCase()), installedAt: this.now() };
+    this.pluginList.set(plugin.spec, entry);
+    return entry;
+  }
+
+  /** Uninstall a plugin: its commands and hosts go (documents using it then fetch nothing new from them). */
+  removePlugin(spec: string): void {
+    this.pluginList.delete(spec);
+  }
+
+  /** Hosts the user allowed documents in this workspace to fetch from (besides plugins' hosts). */
+  allowedHosts(): string[] {
+    return [...this.hostList.keys()].sort();
+  }
+
+  /** Allow documents to fetch from `host`. */
+  allowHost(host: string): void {
+    this.hostList.set(host.toLowerCase(), this.now());
+  }
+
+  /** Withdraw an allowance given with `allowHost`. */
+  forgetHost(host: string): void {
+    this.hostList.delete(host.toLowerCase());
+  }
+
+  /** Call `listener` whenever plugins or allowed hosts change; returns an unsubscribe function. */
+  observePermissions(listener: () => void): () => void {
+    const handler = () => listener();
+    this.pluginList.observe(handler);
+    this.hostList.observe(handler);
+    return () => {
+      this.pluginList.unobserve(handler);
+      this.hostList.unobserve(handler);
+    };
   }
 
   /** Call `listener` whenever the library's packages or fonts change; returns an unsubscribe function. */
