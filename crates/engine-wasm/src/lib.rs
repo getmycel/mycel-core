@@ -219,9 +219,11 @@ impl WasmEngine {
     /// # Errors
     /// Fails on an invalid spec, a package that isn't a template, or a
     /// missing entrypoint.
+    /// `entrypoint` picks one of several starters (`starters` in the result).
     #[wasm_bindgen(js_name = templateStarter)]
-    pub fn template_starter(&self, spec: &str) -> Result<String, JsError> {
-        let starter = self.engine.template_starter(spec).map_err(js_error)?;
+    #[expect(clippy::needless_pass_by_value, reason = "wasm-bindgen passes an optional string as Option<String>")]
+    pub fn template_starter(&self, spec: &str, entrypoint: Option<String>) -> Result<String, JsError> {
+        let starter = self.engine.template_starter_for(spec, entrypoint.as_deref()).map_err(js_error)?;
         serde_json::to_string(&starter).map_err(js_error)
     }
 

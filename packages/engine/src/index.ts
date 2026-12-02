@@ -129,6 +129,14 @@ export interface PluginManifest {
   commands: PluginCommand[];
 }
 
+/** One of a template package's starters (a thesis and a report, say). */
+export interface TemplateChoice {
+  name: string;
+  /** Its main file, relative to the template directory. */
+  entrypoint: string;
+  thumbnail: string | null;
+}
+
 /** A template's starter files (`MycelEngine.templateStarter`). */
 export interface TemplateStarter {
   /** The main file, relative to the template directory, e.g. `main.typ`. */
@@ -137,6 +145,8 @@ export interface TemplateStarter {
   source: string;
   /** The template directory's other files, relative to it. */
   files: { path: string; data: Uint8Array }[];
+  /** The package's starters when it has more than one; empty otherwise. */
+  starters: TemplateChoice[];
 }
 
 /** A template in the gallery (`templateCatalog`). */
@@ -457,7 +467,8 @@ export interface EngineCore {
   builtinPlugins(): Promise<string[]>;
   templateStarter(
     spec: string,
-  ): Promise<{ entrypoint: string; source: string; files: string[]; requests: Request[] }>;
+    entrypoint?: string,
+  ): Promise<{ entrypoint: string; source: string; files: string[]; starters: TemplateChoice[]; requests: Request[] }>;
   templateFile(spec: string, path: string): Promise<Uint8Array | undefined>;
   pdf(): Promise<Uint8Array>;
   html(): Promise<HtmlOutput>;
@@ -500,7 +511,7 @@ export function wasmCore(): EngineCore {
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
     pluginManifest: async (spec) => JSON.parse(inner.pluginManifest(spec)),
     builtinPlugins: async () => JSON.parse(wasmBuiltinPlugins()),
-    templateStarter: async (spec) => JSON.parse(inner.templateStarter(spec)),
+    templateStarter: async (spec, entrypoint) => JSON.parse(inner.templateStarter(spec, entrypoint)),
     templateFile: async (spec, path) => inner.templateFile(spec, path),
     pdf: async () => inner.pdf(),
     html: async () => JSON.parse(inner.html()),
@@ -670,9 +681,10 @@ export class MycelEngine {
    * the template directory's other files, to copy into the project. Fetches
    * the package first when it isn't loaded yet.
    */
-  async templateStarter(spec: string, maxRounds = 10): Promise<TemplateStarter> {
+  /** A template's starter (`entrypoint` picks one of several, see `starters`), fetching the package first. */
+  async templateStarter(spec: string, entrypoint?: string, maxRounds = 10): Promise<TemplateStarter> {
     for (let round = 0; round < maxRounds; round++) {
-      const found = await this.core.templateStarter(spec);
+      const found = await this.core.templateStarter(spec, entrypoint);
       if (found.requests.length === 0) {
         const files = await Promise.all(
           found.files.map(async (path) => ({ path, data: await this.core.templateFile(spec, path) })),
@@ -681,6 +693,7 @@ export class MycelEngine {
           entrypoint: found.entrypoint,
           source: found.source,
           files: files.flatMap((f) => (f.data ? [{ path: f.path, data: f.data }] : [])),
+          starters: found.starters ?? [],
         };
       }
       await Promise.all(found.requests.map((request) => this.fetch(request)));

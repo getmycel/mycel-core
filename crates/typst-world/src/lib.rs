@@ -56,7 +56,7 @@ pub use engine::{
 pub use regions::{PageRect, RangeText, TextStyle};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
 pub use plugin::{Command, CommandArg, Permissions, PluginError, PluginManifest, builtin_plugins};
-pub use template::{TemplateError, TemplateStarter};
+pub use template::{TemplateChoice, TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
 
 use std::collections::{HashMap, HashSet};

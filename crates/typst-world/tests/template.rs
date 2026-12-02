@@ -86,3 +86,59 @@ fn template_file_should_read_files_relative_to_template_directory() {
 fn template_file_should_refuse_paths_leaving_the_template_directory() {
     assert_eq!(demo().template_file(SPEC, "../lib.typ"), None);
 }
+
+// ---- packages with several starters (a thesis and a report) --------------
+
+const REPORT: &str = "#import \"@preview/demo:0.1.0\": long-report\n#show: long-report.with(title: [R])\n= Report\n";
+
+fn two_starters(manifest: &str) -> Engine {
+    engine_with(&[
+        ("typst.toml", manifest),
+        ("lib.typ", "#let conf(body) = body\n#let long-report(title: none, body) = body"),
+        ("template/main.typ", STARTER),
+        ("template/long-report.typ", REPORT),
+        ("template/refs.bib", "@book{a, title={A}}"),
+        ("template/notes.typ", "Some notes, not a starter."),
+    ])
+}
+
+#[test]
+fn template_starter_should_find_starters_that_show_a_function_of_the_package() {
+    let starter = two_starters(MANIFEST).template_starter(SPEC).expect("a template");
+
+    let found: Vec<(&str, &str)> = starter.starters.iter().map(|s| (s.name.as_str(), s.entrypoint.as_str())).collect();
+    assert_eq!(found, [("Conf", "main.typ"), ("Long report", "long-report.typ")]);
+}
+
+#[test]
+fn template_starter_for_should_open_the_chosen_starter_without_the_other_one() {
+    let starter = two_starters(MANIFEST).template_starter_for(SPEC, Some("long-report.typ")).expect("a template");
+
+    assert_eq!(starter.source, REPORT);
+    assert!(starter.files.contains(&"refs.bib".to_owned()), "{:?}", starter.files);
+    assert!(!starter.files.contains(&"main.typ".to_owned()), "{:?}", starter.files);
+}
+
+#[test]
+fn template_starter_should_prefer_the_tool_mycel_list() {
+    let manifest = format!(
+        "{MANIFEST}\n[tool.mycel]\ntemplates = [\n  {{ name = \"Thesis\", entrypoint = \"main.typ\" }},\n  {{ name = \"Long report\", entrypoint = \"long-report.typ\", thumbnail = \"report.png\" }},\n]\n"
+    );
+
+    let starter = two_starters(&manifest).template_starter_for(SPEC, Some("long-report.typ")).expect("a template");
+
+    assert_eq!(starter.starters.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Thesis", "Long report"]);
+    assert_eq!(starter.thumbnail.as_deref(), Some("report.png"));
+}
+
+#[test]
+fn template_starter_should_list_no_choice_for_a_single_starter() {
+    assert_eq!(demo().template_starter(SPEC).expect("a template").starters, []);
+}
+
+#[test]
+fn template_starter_for_should_reject_paths_outside_the_template() {
+    let result = two_starters(MANIFEST).template_starter_for(SPEC, Some("../lib.typ"));
+
+    assert!(matches!(result, Err(TemplateError::MissingEntrypoint { .. })));
+}
