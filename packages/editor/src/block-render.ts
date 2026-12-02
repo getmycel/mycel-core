@@ -27,6 +27,11 @@ export interface RenderCrop {
   y: number;
   width: number;
   height: number;
+  /**
+   * The image has its own paper (a template's page fill). Without it the
+   * image is transparent ink, shown over the editor's background.
+   */
+  opaque?: boolean;
 }
 
 /** The rendering of the block at `path`: one crop per page it reaches. */
@@ -88,6 +93,7 @@ export function renderElement(crops: readonly RenderCrop[]): HTMLElement {
     if (crop.width <= 0 || crop.height <= 0) continue;
     const frame = document.createElement("span");
     frame.className = "block-render-crop";
+    if (crop.opaque) frame.dataset.opaque = "";
     frame.style.aspectRatio = `${crop.width} / ${crop.height}`;
     const image = document.createElement("img");
     image.src = crop.url;
