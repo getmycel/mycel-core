@@ -78,4 +78,14 @@ describe("DocAttrsSync", () => {
     view.dispatch(view.state.tr.setDocAttribute("template", { name: "ieee" }));
     expect(map.get("template")).toEqual({ name: "ieee" });
   });
+
+  test("should_show_a_change_from_another_editor_on_the_same_page", async () => {
+    // Split panes: two editors share the page's map.
+    const map = new Y.Doc().getMap<unknown>("attrs");
+    const left = syncedView(map);
+    const right = syncedView(map);
+    await settle();
+    left.dispatch(left.state.tr.setDocAttribute("template", { name: "a5" }));
+    expect(right.state.doc.attrs.template).toEqual({ name: "a5" });
+  });
 });

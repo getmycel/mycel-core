@@ -50,6 +50,9 @@ export const DocAttrsSync = Extension.create<DocAttrsSyncOptions>({
         view(view) {
           /** Writes are held back until the map's values are in the document. */
           let ready = false;
+          // This view's own writes. Per view: two editors on one page (split
+          // panes) share the map and must each see the other's writes.
+          const origin = {};
           const pull = (changed: Iterable<string>) => {
             let tr = view.state.tr;
             for (const key of changed) {
@@ -59,7 +62,7 @@ export const DocAttrsSync = Extension.create<DocAttrsSyncOptions>({
             if (tr.docChanged) view.dispatch(tr.setMeta(FROM_YJS, true).setMeta("addToHistory", false));
           };
           const observer = (event: Y.YMapEvent<unknown>, transaction: Y.Transaction) => {
-            if (transaction.origin !== syncKey) pull(event.keysChanged);
+            if (transaction.origin !== origin) pull(event.keysChanged);
           };
           map.observe(observer);
           // The view is still being built; pull once it is.
@@ -77,7 +80,7 @@ export const DocAttrsSync = Extension.create<DocAttrsSyncOptions>({
                   if (value == null) map.delete(key);
                   else map.set(key, value);
                 }
-              }, syncKey);
+              }, origin);
             },
             destroy: () => map.unobserve(observer),
           };
