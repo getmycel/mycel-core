@@ -1,6 +1,6 @@
 /**
- * Files a page uses next to its document: images, bibliographies, included
- * `.typ` chapters. The bytes live once per content in an `AssetStore`, keyed
+ * Binary files a page uses next to its document, mostly images (text files
+ * are sources, see `sources.ts`). The bytes live once per content in an `AssetStore`, keyed
  * by their SHA-256; a page's Yjs document only maps project paths to those
  * keys (`OpenPage.files`), so syncing a page later moves small strings and
  * each file's bytes are uploaded once.
@@ -100,10 +100,16 @@ export function memoryAssets(): AssetStore {
 /**
  * A project path for a new file named `name` in `dir` with content `key`:
  * the path already holding that content, else `dir/name`, else
- * `dir/name-2.ext`, `-3`… Names are reduced to safe characters, because the
+ * `dir/name-2.ext`, `-3`… (skipping paths `taken` reports as used). Names are reduced to safe characters, because the
  * path ends up in Typst source (`#image("assets/photo.png")`).
  */
-export function freePath(files: Y.Map<string>, name: string, key: string, dir = "assets"): string {
+export function freePath(
+  files: Y.Map<string>,
+  name: string,
+  key: string,
+  dir = "assets",
+  taken: (path: string) => boolean = () => false,
+): string {
   for (const [path, existing] of files) if (existing === key && path.startsWith(`${dir}/`)) return path;
   name = name.split(/[\\/]/).pop() ?? "";
   const dot = name.lastIndexOf(".");
@@ -117,7 +123,7 @@ export function freePath(files: Y.Map<string>, name: string, key: string, dir = 
       .slice(0, 60) || "file";
   const make = (n: number) => `${dir}/${stem}${n > 1 ? `-${n}` : ""}${ext ? `.${ext}` : ""}`;
   let n = 1;
-  while (files.has(make(n))) n++;
+  while (files.has(make(n)) || taken(make(n))) n++;
   return make(n);
 }
 

@@ -10,8 +10,10 @@ import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 
 import type { AssetStore } from "./assets";
+import type { Source } from "./sources";
 
 export * from "./assets";
+export * from "./sources";
 
 /**
  * A link to another page of the workspace, as a link mark's `href`. Plain
@@ -150,10 +152,18 @@ export interface OpenPage {
   /** Document attributes ProseMirror's Yjs binding doesn't carry, e.g. `template`. */
   attrs: Y.Map<unknown>;
   /**
-   * The page's other project files: path relative to the document (e.g.
-   * `assets/photo.png`) → asset key in the workspace's `AssetStore`.
+   * The page's binary project files (images, fonts, large data): path
+   * relative to the document (e.g. `assets/photo.png`) → asset key in the
+   * workspace's `AssetStore`.
    */
   files: Y.Map<string>;
+  /**
+   * The page's editable text files (included `.typ` chapters, `.bib`, data
+   * files): path relative to the document → its text, or its blocks for a
+   * `.typ` chapter opened in the block editor (see `Source`). A path is in
+   * `files` or here, never both (see `sourceText`).
+   */
+  sources: Y.Map<Source>;
   /** Stop saving and release the document; resolves once storage let go. */
   close(): Promise<void>;
 }
@@ -601,6 +611,7 @@ export class Workspace {
       fragment,
       attrs: doc.getMap("attrs"),
       files,
+      sources: doc.getMap<Source>("sources"),
       close: async () => {
         files.unobserve(record);
         fragment.unobserveDeep(linksChanged);
