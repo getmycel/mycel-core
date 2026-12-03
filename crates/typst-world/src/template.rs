@@ -78,7 +78,7 @@ fn is_typ(path: &str) -> bool {
 fn title_case(function: &str) -> String {
     let words = function.replace(['-', '_'], " ");
     let mut chars = words.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    chars.next().map_or_default(|first| first.to_uppercase().chain(chars).collect())
 }
 
 /// Why a template's starter couldn't be read.
@@ -196,7 +196,7 @@ impl Engine {
                 .map(|t| TemplateChoice { name: t.name, entrypoint: t.entrypoint.trim_start_matches('/').to_owned(), thumbnail: t.thumbnail })
                 .collect();
         }
-        let main = manifest.template.as_ref().map(|t| t.entrypoint.trim_start_matches('/').to_owned()).unwrap_or_default();
+        let main = manifest.template.as_ref().map_or_default(|t| t.entrypoint.trim_start_matches('/').to_owned());
         let name = &manifest.package.name;
         let mut found: Vec<TemplateChoice> = paths
             .iter()

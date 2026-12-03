@@ -430,7 +430,7 @@ pub(crate) fn texts(
             let Some(first) = first else {
                 // A reference prints what its target gives (`Table 1`), so no
                 // run points at it; it is a link, though, covering that text.
-                return anchor.map(|a| linked_text(&drawn[a.page], &links[a.page], a)).unwrap_or_default();
+                return anchor.map_or_default(|a| linked_text(&drawn[a.page], &links[a.page], a));
             };
             // An element's own text can start with text from elsewhere on its
             // line: a heading number a template prints (`counter(heading)`).

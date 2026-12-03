@@ -377,7 +377,7 @@ fn tiptap_output_should_serialize_like_the_original() {
 fn first_text_marks(source: &str) -> Vec<Mark> {
     let blocks = from_typst(source);
     let para = &blocks.content[0];
-    para.content.iter().find(|n| n.kind == kind::TEXT).map(|n| n.marks.clone()).unwrap_or_default()
+    para.content.iter().find(|n| n.kind == kind::TEXT).map_or_default(|n| n.marks.clone())
 }
 
 #[test]

@@ -449,8 +449,7 @@ fn code_block(node: &SyntaxNode) -> Node {
 fn math_src(node: &SyntaxNode) -> String {
     node.children()
         .find(|c| c.kind() == SyntaxKind::Math)
-        .map(|m| src(m).trim().to_string())
-        .unwrap_or_default()
+        .map_or_default(|m| src(m).trim().to_string())
 }
 
 /// A standalone `#expr` on its own line.
