@@ -27,6 +27,19 @@ fn compile_should_read_a_bundled_package_without_requesting_it() {
 }
 
 #[test]
+fn files_read_should_include_the_bundled_package_files_a_compile_used() {
+    let mut engine = engine_with_bundle();
+
+    let output = engine.compile();
+    // A second compile reuses cached results, and still reports them.
+    let again = engine.compile();
+
+    let expected = ["/packages/local/demo/0.1.0/lib.typ", "/packages/local/demo/0.1.0/typst.toml"];
+    assert_eq!(output.files_read, expected);
+    assert_eq!(again.files_read, expected);
+}
+
+#[test]
 fn used_packages_should_list_the_packages_the_last_compile_read() {
     let mut engine = engine_with_bundle();
 

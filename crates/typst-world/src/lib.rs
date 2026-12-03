@@ -415,6 +415,11 @@ impl MycelWorld {
             }
             VirtualRoot::Package(spec) => {
                 lock(&self.used_packages).insert(spec.clone());
+                // A bundled package's file is a project file too: the document uses it.
+                // Checked here, not where it's loaded: parsed sources are cached.
+                if let Some(bundled) = self.bundled_package_id(spec, id.vpath()) {
+                    lock(&self.read).insert(bundled);
+                }
             }
         }
     }
@@ -433,8 +438,9 @@ impl MycelWorld {
         specs
     }
 
-    /// A file of package `spec` from the project's bundled packages, if there.
-    fn bundled_package_file(&self, spec: &PackageSpec, vpath: &VirtualPath) -> Option<Bytes> {
+    /// The project file that bundles file `vpath` of package `spec`
+    /// (`/packages/<namespace>/<name>/<version>/<vpath>`), if the project has it.
+    fn bundled_package_id(&self, spec: &PackageSpec, vpath: &VirtualPath) -> Option<FileId> {
         let path = format!(
             "/{BUNDLED_PACKAGES}/{}/{}/{}{}",
             spec.namespace,
@@ -442,7 +448,13 @@ impl MycelWorld {
             spec.version,
             vpath.get_with_slash()
         );
-        match self.project.get(&project_id(&path).ok()?)? {
+        let id = project_id(&path).ok()?;
+        self.project.contains_key(&id).then_some(id)
+    }
+
+    /// A file of package `spec` from the project's bundled packages, if there.
+    fn bundled_package_file(&self, spec: &PackageSpec, vpath: &VirtualPath) -> Option<Bytes> {
+        match self.project.get(&self.bundled_package_id(spec, vpath)?)? {
             ProjectFile::Binary(bytes) => Some(bytes.clone()),
             ProjectFile::Source(source) => Some(Bytes::from_string(source.text().to_string())),
         }
