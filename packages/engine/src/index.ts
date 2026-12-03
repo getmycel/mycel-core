@@ -931,6 +931,9 @@ export const directFetcher: Fetcher = {
       response = await fetchWithRetry(url, {
         method: String(descriptor.method ?? "GET"),
         headers: (descriptor.headers ?? {}) as Record<string, string>,
+        // A document's request never carries the user's cookies, even to the
+        // app's own origin (which, framed in OpenCloud, is OpenCloud's).
+        credentials: "omit",
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
