@@ -2,7 +2,10 @@
 import { describe, expect, test } from "bun:test";
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { Node as PmNode } from "@tiptap/pm/model";
-import { headingLookDecorations, headingNumber, headingStyle, isTintedColor } from "../src/heading-look";
+import { splitBlock } from "@tiptap/pm/commands";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+import type { DecorationSet } from "@tiptap/pm/view";
+import { HeadingLookExtension, headingLookDecorations, headingNumber, headingStyle, isTintedColor } from "../src/heading-look";
 import { documentLabels, parseBibtex, referenceKey, referenceText } from "../src/references";
 import { mycelExtensions } from "../src/schema";
 
@@ -101,6 +104,34 @@ describe("heading looks", () => {
     expect(numbers("Digital Transformations")).toEqual(["heading-number-2.1"]);
     // Without the compiled text it compares with the editor's and loses the number.
     expect(numbers()).toEqual([]);
+  });
+
+  test("should_keep_the_heading_style_when_enter_splits_off_a_paragraph_at_its_end", () => {
+    const plugin = HeadingLookExtension.config.addProseMirrorPlugins!.call({} as never)[0]!;
+    const doc = PmNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Hello" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Body" }] },
+      ],
+    });
+    const style = { family: "Times", size: 10, weight: 400, italic: true, color: null };
+    let state = EditorState.create({ doc, plugins: [plugin] });
+    state = state.apply(state.tr.setMeta(plugin, { headings: [{ path: [0], text: "A. Hello", style }], bodySize: 10 }));
+    const styled = () =>
+      (plugin.props.decorations!.call(plugin, state) as DecorationSet)
+        .find()
+        .filter((d) => (d as unknown as { type: { attrs?: { style?: string } } }).type.attrs?.style)
+        .map((d) => [d.from, d.to]);
+    expect(styled()).toEqual([[0, 7]]);
+    // Enter at the end of the heading: the new paragraph goes right at its edge.
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 6)));
+    splitBlock(state, (tr) => (state = state.apply(tr)));
+    expect(state.doc.child(1).type.name).toBe("paragraph");
+    expect(styled()).toEqual([[0, 7]]);
+    // Typing before the heading moves its style along.
+    state = state.apply(state.tr.insert(0, schema.nodes.paragraph!.create(null, schema.text("x"))));
+    expect(styled()).toEqual([[3, 10]]);
   });
 
   test("should_take_the_number_before_the_heading_text", () => {

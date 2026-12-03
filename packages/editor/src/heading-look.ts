@@ -10,7 +10,7 @@
  */
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { posAtPath } from "./reveal";
 
@@ -41,7 +41,7 @@ export interface HeadingLooks {
   bodySize: number | null;
 }
 
-const lookKey = new PluginKey<DecorationSet>("mycelHeadingLook");
+const lookKey = new PluginKey<LookState>("mycelHeadingLook");
 
 /** The part of `printed` before the heading's own text, e.g. `2.1` or `Chapter 3:`. */
 export function headingNumber(printed: string, text: string): string {
@@ -81,14 +81,35 @@ function numberWidget(number: string): () => HTMLElement {
   };
 }
 
-/** The decorations for `looks` on `doc`; stale paths and non-headings are skipped. */
-export function headingLookDecorations(doc: PmNode, looks: HeadingLooks): DecorationSet {
-  const decorations: Decoration[] = [];
-  for (const look of looks.headings) {
+/** A heading look at the position of its heading in the current document. */
+interface PlacedLook {
+  pos: number;
+  look: HeadingLook;
+}
+
+/** The plugin state: where each look is, and the decorations drawn from that. */
+interface LookState {
+  placed: readonly PlacedLook[];
+  bodySize: number | null;
+  set: DecorationSet;
+}
+
+const EMPTY: LookState = { placed: [], bodySize: null, set: DecorationSet.empty };
+
+function place(doc: PmNode, looks: HeadingLooks): PlacedLook[] {
+  return looks.headings.flatMap((look) => {
     const pos = posAtPath(doc, look.path);
-    const node = pos === undefined ? null : doc.nodeAt(pos);
-    if (pos === undefined || node?.type.name !== "heading") continue;
-    if (look.style) decorations.push(Decoration.node(pos, pos + node.nodeSize, { style: headingStyle(look.style, looks.bodySize) }));
+    return pos === undefined ? [] : [{ pos, look }];
+  });
+}
+
+/** The decorations for looks placed on `doc`; positions that aren't headings are skipped. */
+function decorate(doc: PmNode, placed: readonly PlacedLook[], bodySize: number | null): DecorationSet {
+  const decorations: Decoration[] = [];
+  for (const { pos, look } of placed) {
+    const node = doc.nodeAt(pos);
+    if (node?.type.name !== "heading") continue;
+    if (look.style) decorations.push(Decoration.node(pos, pos + node.nodeSize, { style: headingStyle(look.style, bodySize) }));
     const number = headingNumber(look.text, look.own ?? node.textContent);
     if (number) {
       decorations.push(
@@ -97,6 +118,25 @@ export function headingLookDecorations(doc: PmNode, looks: HeadingLooks): Decora
     }
   }
   return DecorationSet.create(doc, decorations);
+}
+
+/** The decorations for `looks` on `doc`; stale paths and non-headings are skipped. */
+export function headingLookDecorations(doc: PmNode, looks: HeadingLooks): DecorationSet {
+  return decorate(doc, place(doc, looks), looks.bodySize);
+}
+
+/**
+ * `state` after `tr`: each look's heading position is mapped and the
+ * decorations drawn again. Mapping the node decorations themselves drops
+ * them when an edit touches the heading's edge (Enter at its end inserts
+ * there), and the heading flashes unstyled until the next compile.
+ */
+function mapLooks(state: LookState, tr: Transaction): LookState {
+  const placed = state.placed.flatMap(({ pos, look }) => {
+    const mapped = tr.mapping.mapResult(pos, 1);
+    return mapped.deleted ? [] : [{ pos: mapped.pos, look }];
+  });
+  return { placed, bodySize: state.bodySize, set: decorate(tr.doc, placed, state.bodySize) };
 }
 
 /** Replace the heading looks (after a compile; empty headings clear them). */
@@ -110,18 +150,21 @@ export const HeadingLookExtension = Extension.create({
   name: "mycelHeadingLook",
   addProseMirrorPlugins() {
     return [
-      new Plugin<DecorationSet>({
+      new Plugin<LookState>({
         key: lookKey,
         state: {
-          init: () => DecorationSet.empty,
-          apply(tr, set) {
+          init: () => EMPTY,
+          apply(tr, state) {
             const next = tr.getMeta(lookKey) as HeadingLooks | undefined;
-            if (next) return headingLookDecorations(tr.doc, next);
-            return tr.docChanged ? set.map(tr.mapping, tr.doc) : set;
+            if (next) {
+              const placed = place(tr.doc, next);
+              return { placed, bodySize: next.bodySize, set: decorate(tr.doc, placed, next.bodySize) };
+            }
+            return tr.docChanged ? mapLooks(state, tr) : state;
           },
         },
         props: {
-          decorations: (state) => lookKey.getState(state),
+          decorations: (state) => lookKey.getState(state)?.set,
         },
       }),
     ];
