@@ -122,6 +122,22 @@ pub struct Template {
     /// Arguments of `.with(...)`.
     #[serde(default)]
     pub args: Vec<FnArg>,
+    /// Setup statements written around the import, before the `#show:`,
+    /// verbatim and in order: other imports, `#let`, `#set`, selector
+    /// `#show` rules and comments. An empty string is a blank line. Order
+    /// matters: a `#let` can feed the `.with(..)` arguments, and a `#set`
+    /// before the show scopes differently from one after it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preamble: Vec<String>,
+    /// How many `preamble` statements come before the template's import.
+    #[serde(default, rename = "importAt", skip_serializing_if = "is_zero")]
+    pub import_at: usize,
+}
+
+/// For `skip_serializing_if`.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A function argument: `name: value` or a positional `value`.

@@ -108,6 +108,8 @@ fn serializer_should_emit_template_header() {
         items: vec!["ieee".into()],
         name: "ieee".into(),
         args: vec![FnArg { name: Some("title".into()), value: "[A paper]".into() }],
+        preamble: Vec::new(),
+        import_at: 0,
     };
     d.attrs.insert("template".into(), serde_json::to_value(&template).unwrap());
     assert_eq!(
@@ -131,8 +133,17 @@ fn importer_should_find_a_template_header_after_comments() {
     let source = "// How to compile this\n// typst compile main.typ\n\n#import \"@local/thesis:0.2.1\": thesis, appendix\n\n#show: thesis.with(\n  title: [T],\n  keywords: (\"a\", \"b\"),\n)\n\n= Intro\n";
     let d = mycel_doc_model::from_typst(source);
     let template: Template = serde_json::from_value(d.attrs["template"].clone()).unwrap();
-    assert_eq!((template.package.as_str(), d.content[0].kind.as_str()), ("@local/thesis:0.2.1", "rawTypst"));
-    assert!(typ(&d).starts_with("#import \"@local/thesis:0.2.1\": thesis, appendix\n#show: thesis.with("));
+    assert_eq!((template.package.as_str(), template.import_at), ("@local/thesis:0.2.1", 3));
+    assert_eq!(d.content[0].kind.as_str(), "heading");
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_drop_the_semicolon_after_the_show_rule() {
+    let source = "#import \"@preview/obsidius:0.2.0\": *\n#show: notes.with(\"My notes\");\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    assert!(template_of(&d).is_some());
+    assert_eq!(typ(&d), "#import \"@preview/obsidius:0.2.0\": *\n#show: notes.with(\n  \"My notes\",\n)\n\nBody\n");
 }
 
 #[test]
@@ -428,4 +439,51 @@ fn adjacent_runs_in_different_colours_should_stay_apart() {
     let red = Node::text("a", vec![Mark::with_attr(mark::COLOR, "color", "red")]);
     let blue = Node::text("b", vec![Mark::with_attr(mark::COLOR, "color", "blue")]);
     assert_blocks_round_trip(&doc(vec![para(vec![red, blue])]));
+}
+
+fn template_of(d: &mycel_doc_model::Node) -> Option<Template> {
+    d.attrs.get("template").and_then(|value| serde_json::from_value(value.clone()).ok())
+}
+
+#[test]
+fn importer_should_keep_a_set_rule_between_import_and_show_in_the_preamble() {
+    let source = "#import \"@preview/ilm:1.4.1\": *\n#set text(lang: \"en\")\n#show: ilm.with(\n  title: [T],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a header");
+    assert_eq!((template.name.as_str(), template.import_at), ("ilm", 0));
+    assert_eq!(template.preamble, vec!["#set text(lang: \"en\")".to_string()]);
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_find_the_template_import_among_other_setup() {
+    let source = "#import \"@preview/cetz:0.4.2\": canvas, draw\n// The template\n#import \"@preview/bamdone:0.1.0\": aiaa\n\n#let authors = ([A], [B]) // both\n#show heading: set text(blue)\n#show: aiaa.with(\n  authors: authors,\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a header");
+    assert_eq!((template.package.as_str(), template.import_at), ("@preview/bamdone:0.1.0", 2));
+    assert_eq!(template.preamble[2..], ["", "#let authors = ([A], [B]) // both", "#show heading: set text(blue)"]);
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_prefer_the_show_rule_with_arguments() {
+    let source = "#import \"@preview/ifac:0.1.0\": ifacconf, ifacconf-rules\n#show: ifacconf-rules\n#show: ifacconf.with(\n  title: [T],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a header");
+    assert_eq!((template.name.as_str(), template.preamble.as_slice()), ("ifacconf", ["#show: ifacconf-rules".to_string()].as_slice()));
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_not_take_a_let_bound_or_builtin_show_for_a_template() {
+    let shadowed = "#import \"@preview/x:0.1.0\": *\n#let conf(body) = body\n#show: conf.with()\n\nBody\n";
+    assert!(template_of(&mycel_doc_model::from_typst(shadowed)).is_none());
+    let builtin = "#import \"@preview/cetz:0.4.2\": *\n#show: columns.with(2)\n\nBody\n";
+    assert!(template_of(&mycel_doc_model::from_typst(builtin)).is_none());
+}
+
+#[test]
+fn importer_should_stop_the_header_at_the_first_content() {
+    let source = "#import \"@preview/x:0.1.0\": tpl\n= Heading\n#show: tpl.with(a: 1)\n";
+    assert!(template_of(&mycel_doc_model::from_typst(source)).is_none());
 }

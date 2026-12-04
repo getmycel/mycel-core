@@ -66,6 +66,13 @@ export interface TemplateAttr {
   items: string[];
   name: string;
   args: { name?: string | null; value: string }[];
+  /**
+   * Setup statements around the import, before the `#show:`, verbatim and in
+   * order (`#let`, `#set`, other imports, comments; `""` is a blank line).
+   */
+  preamble?: string[];
+  /** How many `preamble` statements come before the template's import. */
+  importAt?: number;
 }
 
 /**

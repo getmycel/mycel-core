@@ -22,10 +22,7 @@ pub fn from_typst(source: &str) -> Node {
             if let Ok(value) = serde_json::to_value(found.template) {
                 doc.attrs.insert("template".into(), value);
             }
-            // Comments above the header stay, as the document's first blocks
-            // (the header is always written first; comments don't render).
-            doc.content = blocks(&children[found.comments], false);
-            doc.content.extend(blocks(&children[found.rest..], false));
+            doc.content = blocks(&children[found.rest..], false);
         }
         None => doc.content = blocks(&children, false),
     }
@@ -41,53 +38,140 @@ fn is_trivia(node: &SyntaxNode) -> bool {
     matches!(node.kind(), SyntaxKind::Space | SyntaxKind::Parbreak)
 }
 
-fn is_comment(node: &SyntaxNode) -> bool {
-    matches!(node.kind(), SyntaxKind::LineComment | SyntaxKind::BlockComment)
-}
-
 /// A template header found by [`detect_template`].
 struct TemplateHeader {
     template: Template,
-    /// Nodes before the header: comments (and the space between them).
-    comments: std::ops::Range<usize>,
     /// Index of the first body node.
     rest: usize,
 }
 
-/// Recognize `#import "<pkg>": items` followed by `#show: name.with(..)` at
-/// the top, after any comments (a starter often begins with a note on how
-/// to compile it).
-fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
-    let first = nodes.iter().position(|n| !is_trivia(n))?;
-    let mut i = first;
-    while nodes.get(i).is_some_and(|n| is_trivia(n) || is_comment(n)) {
-        i += 1;
-    }
-    let comments = first..i;
-    let import = expect_hash_expr(nodes, &mut i)?.cast::<ast::ModuleImport>()?;
-    let ast::Expr::Str(package) = import.source() else { return None };
-    let package = package.get().to_string();
-    // A package (`@preview/x:1.0.0`) or a template file next to the document.
-    let is_typ = std::path::Path::new(&package).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"));
-    let local_file = !package.starts_with('@') && is_typ && !package.contains("://");
-    if !(package.starts_with('@') || local_file) || import.new_name().is_some() {
-        return None;
-    }
-    let items = match import.imports()? {
-        ast::Imports::Wildcard => vec!["*".to_string()],
-        ast::Imports::Items(items) => items
-            .iter()
-            .map(|item| match item {
-                ast::ImportItem::Simple(path) => Some(src(path.to_untyped())),
-                ast::ImportItem::Renamed(_) => None,
-            })
-            .collect::<Option<Vec<_>>>()?,
-    };
+/// One statement of the setup before a template's `#show:`.
+enum Setup {
+    /// A blank line.
+    Blank,
+    /// Kept verbatim: `#let`, `#set`, a selector `#show`, an import that
+    /// isn't a template import, a comment.
+    Text(String),
+    /// An import the template function can come from, and its source.
+    Import { package: String, items: Vec<String>, text: String },
+}
 
-    while nodes.get(i).is_some_and(|n| is_trivia(n)) {
-        i += 1;
+/// Recognize the template header at the top: `#import "<pkg>": items`
+/// and `#show: name.with(..)`, with setup statements before and between them
+/// (more imports, `#let`, `#set`, selector `#show` rules, comments, such as
+/// a starter's note on how to compile it), which the template keeps in
+/// order as its `preamble`.
+///
+/// When several `#show:` rules apply imported functions, the first one with
+/// arguments is the template; failing that, the last one.
+fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
+    let mut i = nodes.iter().position(|n| !is_trivia(n))?;
+
+    let mut setup: Vec<Setup> = Vec::new();
+    // The header so far: (setup statements before the show, show, end index).
+    let mut found: Option<(usize, TemplateShow, usize)> = None;
+    // Whether the last statement's line is still open (a comment after it
+    // stays on its line).
+    let mut same_line = false;
+    while let Some(node) = nodes.get(i) {
+        match node.kind() {
+            SyntaxKind::Space => {
+                let breaks = src(node).matches('\n').count();
+                if breaks > 0 {
+                    same_line = false;
+                }
+                if breaks > 1 {
+                    setup.push(Setup::Blank);
+                }
+                i += 1;
+            }
+            SyntaxKind::Parbreak => {
+                same_line = false;
+                setup.push(Setup::Blank);
+                i += 1;
+            }
+            SyntaxKind::LineComment | SyntaxKind::BlockComment => {
+                let comment = src(node);
+                match setup.last_mut() {
+                    Some(Setup::Text(text)) if same_line => {
+                        let gap = nodes
+                            .get(i - 1)
+                            .filter(|n| n.kind() == SyntaxKind::Space)
+                            .map_or(String::new(), |n| src(n));
+                        text.push_str(&gap);
+                        text.push_str(&comment);
+                    }
+                    _ => setup.push(Setup::Text(comment)),
+                }
+                i += 1;
+            }
+            SyntaxKind::Hash => {
+                let Some(expr) = nodes.get(i + 1) else { break };
+                // `#expr;` ends the statement with a semicolon.
+                let semi = usize::from(nodes.get(i + 2).is_some_and(|n| n.kind() == SyntaxKind::Semicolon));
+                let text = format!("#{}{}", src(expr), if semi == 1 { ";" } else { "" });
+                let statement = if let Some(import) = expr.cast::<ast::ModuleImport>() {
+                    match template_import(import) {
+                        Some((package, items)) => Setup::Import { package, items, text },
+                        None => Setup::Text(text),
+                    }
+                } else if expr.cast::<ast::LetBinding>().is_some() || expr.cast::<ast::SetRule>().is_some() {
+                    Setup::Text(text)
+                } else if let Some(show) = expr.cast::<ast::ShowRule>() {
+                    if let Some(candidate) = template_show(show).filter(|show| resolve(&setup, &show.name).is_some()) {
+                        let has_args = !candidate.args.is_empty();
+                        found = Some((setup.len(), candidate, i + 2 + semi));
+                        if has_args {
+                            break;
+                        }
+                    }
+                    Setup::Text(text)
+                } else {
+                    break;
+                };
+                setup.push(statement);
+                same_line = true;
+                i += 2 + semi;
+            }
+            _ => break,
+        }
     }
-    let show = expect_hash_expr(nodes, &mut i)?.cast::<ast::ShowRule>()?;
+
+    let (before_show, show, rest) = found?;
+    let setup = &setup[..before_show];
+    let at = resolve(setup, &show.name)?;
+    let Setup::Import { package, items, .. } = &setup[at] else { return None };
+    let mut preamble = Vec::new();
+    let mut import_at = 0;
+    for (index, statement) in setup.iter().enumerate() {
+        if index == at {
+            import_at = preamble.len();
+            continue;
+        }
+        preamble.push(match statement {
+            Setup::Blank => String::new(),
+            Setup::Text(text) | Setup::Import { text, .. } => text.clone(),
+        });
+    }
+    let template = Template {
+        package: package.clone(),
+        items: items.clone(),
+        name: show.name,
+        args: show.args,
+        preamble,
+        import_at,
+    };
+    Some(TemplateHeader { template, rest })
+}
+
+/// A `#show: name` or `#show: name.with(..)` rule.
+struct TemplateShow {
+    name: String,
+    args: Vec<FnArg>,
+}
+
+/// The template function and arguments of a `#show:` everything-rule.
+fn template_show(show: ast::ShowRule<'_>) -> Option<TemplateShow> {
     if show.selector().is_some() {
         return None;
     }
@@ -103,21 +187,66 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
         }
         _ => return None,
     };
-    if !(items.iter().any(|item| *item == name || item == "*")) {
-        return None;
-    }
-    Some(TemplateHeader { template: Template { package, items, name, args }, comments, rest: i })
+    Some(TemplateShow { name, args })
 }
 
-/// At `nodes[*i]`, expect `#` followed by an expression; advance past both.
-fn expect_hash_expr<'a>(nodes: &[&'a SyntaxNode], i: &mut usize) -> Option<&'a SyntaxNode> {
-    if nodes.get(*i)?.kind() != SyntaxKind::Hash {
+/// The package (`@preview/x:1.0.0`) or template file next to the document,
+/// and the imported names, of an import a template can come from.
+fn template_import(import: ast::ModuleImport<'_>) -> Option<(String, Vec<String>)> {
+    let ast::Expr::Str(package) = import.source() else { return None };
+    let package = package.get().to_string();
+    let is_typ = std::path::Path::new(&package).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"));
+    let local_file = !package.starts_with('@') && is_typ && !package.contains("://");
+    if !(package.starts_with('@') || local_file) || import.new_name().is_some() {
         return None;
     }
-    let expr = nodes.get(*i + 1)?;
-    *i += 2;
-    Some(expr)
+    let items = match import.imports()? {
+        ast::Imports::Wildcard => vec!["*".to_string()],
+        ast::Imports::Items(items) => items
+            .iter()
+            .map(|item| match item {
+                ast::ImportItem::Simple(path) => Some(src(path.to_untyped())),
+                ast::ImportItem::Renamed(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    Some((package, items))
 }
+
+/// Which setup import `name` comes from: the last one naming it, else the
+/// last wildcard import. `None` when a `#let` binds it (or nothing imports it).
+fn resolve(setup: &[Setup], name: &str) -> Option<usize> {
+    let bound_by_let = setup.iter().any(|statement| match statement {
+        Setup::Text(text) => typst_syntax::parse_code(text.trim_start_matches('#'))
+            .children()
+            .filter_map(SyntaxNode::cast::<ast::LetBinding>)
+            .any(|binding| binding.kind().bindings().iter().any(|ident| ident.get() == name)),
+        _ => false,
+    });
+    if bound_by_let {
+        return None;
+    }
+    let imports = || {
+        setup.iter().enumerate().rev().filter_map(|(index, statement)| match statement {
+            Setup::Import { items, .. } => Some((index, items)),
+            _ => None,
+        })
+    };
+    let named = imports().find(|(_, items)| items.iter().any(|item| item == name));
+    if named.is_none() && BUILTIN_TRANSFORMS.contains(&name) {
+        return None;
+    }
+    named
+        .or_else(|| imports().find(|(_, items)| items.iter().any(|item| item == "*")))
+        .map(|(index, _)| index)
+}
+
+/// Standard-library functions a `#show:` rule applies directly, which a
+/// wildcard import doesn't make a template (`#show: columns.with(2)`).
+const BUILTIN_TRANSFORMS: &[&str] = &[
+    "align", "block", "box", "columns", "emph", "lower", "pad", "par", "place", "rotate", "scale", "smallcaps",
+    "strong", "text", "underline", "upper",
+];
 
 /// Positional/named arguments plus trailing content blocks (`f(..)[a][b]`).
 /// Returns `None` for argument spreads, which the block model cannot hold.

@@ -146,10 +146,26 @@ impl Writer {
         self.newline();
     }
 
+    /// One verbatim setup statement of the template header, on its own line;
+    /// an empty one is a blank line.
+    fn preamble_line(&mut self, line: &str) {
+        if !line.is_empty() {
+            self.code(line);
+        }
+        self.newline();
+    }
+
     fn template(&mut self, t: &Template) {
         let items = if t.items.is_empty() { t.name.clone() } else { t.items.join(", ") };
+        let import_at = t.import_at.min(t.preamble.len());
+        for line in &t.preamble[..import_at] {
+            self.preamble_line(line);
+        }
         self.code(&format!("#import {}: {items}", typst_str(&t.package)));
         self.newline();
+        for line in &t.preamble[import_at..] {
+            self.preamble_line(line);
+        }
         if t.args.is_empty() {
             self.code(&format!("#show: {}", t.name));
         } else {
