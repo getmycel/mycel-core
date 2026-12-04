@@ -116,6 +116,11 @@ export interface FunctionInfo {
   /** Its `///` doc comment, when it has one. */
   docs: string | null;
   params: ParamDoc[];
+  /**
+   * Defined elsewhere and only passed on (a package it imports with `*`, or
+   * one of Typst's own functions); menus of the package's functions skip it.
+   */
+  reexported?: boolean;
 }
 
 /** An argument a plugin command fills in (`[[tool.mycel.commands]] args`). */

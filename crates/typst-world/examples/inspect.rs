@@ -12,6 +12,8 @@ const MAX_ROUNDS: usize = 10;
 fn main() -> Result<()> {
     let spec = std::env::args().nth(1).context("usage: inspect <@namespace/name:version>")?;
     let mut engine = Engine::new();
+    // As the app does, for packages that read `datetime.today()`.
+    engine.world.set_today(2026, 1, 1);
     for _ in 0..MAX_ROUNDS {
         let found = engine.package_functions(&spec)?;
         if found.requests.is_empty() {

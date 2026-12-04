@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use typst::WorldExt;
 use typst::foundations::{Func, ParamInfo, Repr, Value};
 use typst::syntax::ast::{self, AstNode};
-use typst::syntax::{LinkedNode, Source, Span, SyntaxKind};
+use typst::syntax::{LinkedNode, Source, Span, SyntaxKind, VirtualRoot};
 
 use crate::{Engine, Request};
 
@@ -31,6 +31,12 @@ pub struct FunctionInfo {
     pub docs: Option<String>,
     /// Its parameters, in order.
     pub params: Vec<ParamDoc>,
+    /// It is defined elsewhere and only passed on: a package the package
+    /// imports with `*` (fontawesome's thousands of `fa-*` icons), or one of
+    /// Typst's own functions. Menus offering the package's functions leave
+    /// these out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reexported: bool,
 }
 
 impl FunctionInfo {
@@ -106,11 +112,25 @@ impl Engine {
         }
         let module = module.ok_or_else(|| InspectError::ImportFailed(spec.to_owned()))?;
 
+        // Defined in the package itself (or, for a project file, in the
+        // project), or passed on from elsewhere (`FunctionInfo::reexported`).
+        // Those stay listed: a thin template may pass on its template
+        // function, and the options form needs its signature.
+        let package = spec.parse::<typst::syntax::package::PackageSpec>().ok();
+        let defined_here = |func: &Func| {
+            // Built-ins carry the span of the line that re-exports them.
+            func.def_site().is_none()
+                && func.span().id().is_some_and(|id| match (id.root(), &package) {
+                    (VirtualRoot::Package(found), Some(package)) => found == package,
+                    (VirtualRoot::Project, None) => true,
+                    _ => false,
+                })
+        };
         let mut functions: Vec<FunctionInfo> = module
             .scope()
             .iter()
             .filter_map(|(name, binding)| match binding.read() {
-                Value::Func(func) => Some(self.function_info(name, func)),
+                Value::Func(func) => Some(FunctionInfo { reexported: !defined_here(func), ..self.function_info(name, func) }),
                 _ => None,
             })
             .collect();
@@ -123,6 +143,7 @@ impl Engine {
             name: name.to_owned(),
             docs: func.docs().map(str::to_owned).or_else(|| self.doc_comment(func.span())),
             params: func.params().map(|param| self.param_doc(&param)).collect(),
+            reexported: false,
         }
     }
 

@@ -167,3 +167,27 @@ fn package_functions_should_refuse_paths_outside_the_project() {
 
     assert!(matches!(error, InspectError::InvalidSpec(_)));
 }
+
+#[test]
+fn package_functions_should_mark_what_the_package_passes_on_from_elsewhere() {
+    const THESIS: &str = "@preview/thesis:0.1.0";
+    const ICONS: &str = "@preview/icons:0.1.0";
+    let mut engine = Engine::new();
+    let files = [
+        (THESIS, "typst.toml", "[package]\nname = \"thesis\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n"),
+        // Re-exports every icon, and Typst's own `text`.
+        (THESIS, "lib.typ", "#import \"@preview/icons:0.1.0\": *\n#let text = text\n#let theorem(body) = block(body)\n"),
+        (ICONS, "typst.toml", "[package]\nname = \"icons\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n"),
+        (ICONS, "lib.typ", "#let fa-up() = [↑]\n#let fa-down() = [↓]\n"),
+    ];
+    for (spec, path, text) in files {
+        engine.world.add_package_file(spec, path, text.as_bytes().to_vec()).expect("valid package file");
+    }
+
+    let found = engine.package_functions(THESIS).expect("inspectable");
+    let own: Vec<String> = found.functions.iter().filter(|f| !f.reexported).map(|f| f.name.clone()).collect();
+    let passed_on: Vec<String> = found.functions.iter().filter(|f| f.reexported).map(|f| f.name.clone()).collect();
+
+    assert_eq!(own, ["theorem"]);
+    assert_eq!(passed_on, ["fa-down", "fa-up", "text"]);
+}
