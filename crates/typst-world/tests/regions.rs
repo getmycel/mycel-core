@@ -252,3 +252,137 @@ fn regions_should_give_a_package_call_s_output_to_the_call_not_its_import_line()
     assert!(rects[0].is_empty(), "the import line draws nothing: {rects:?}");
     assert_eq!(rects[1].len(), 1, "{rects:?}");
 }
+
+#[test]
+fn regions_should_crop_a_block_to_its_own_column_on_a_two_column_page() {
+    let doc = "#set page(columns: 2)\n#lorem(60)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(120)";
+    let engine = engine_with_doc(doc);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 30pt, height: 10pt)")], 0.0));
+
+    // The drawn area is 160pt wide; one column is under half of it.
+    assert!(rect.width < 80.0 && !rect.whole, "{rect:?}");
+}
+
+#[test]
+fn regions_should_give_a_call_the_whole_page_it_filled() {
+    let doc = "#import \"/lib.typ\": cover\nIntro.\n\n#cover()\n\nAfter.";
+    let mut engine = Engine::new();
+    engine
+        .world
+        .set_file("/lib.typ", b"#let cover() = page[#text(20pt)[Cover page]]".to_vec())
+        .expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#cover()")], 0.0));
+
+    assert_eq!((rect.page, rect.whole, rect.width, rect.height), (1, true, 200.0, 300.0));
+}
+
+#[test]
+fn regions_should_show_a_block_repeated_on_the_next_page_once() {
+    let doc = "#for i in range(2) [#block[Same text] #pagebreak(weak: true)]";
+    let engine = engine_with_doc(doc);
+
+    let rect = single(&engine.regions("/doc.typ", &[(0, doc.len())], 0.0));
+
+    assert_eq!(rect.page, 1);
+}
+
+#[test]
+fn regions_should_give_a_title_slide_its_page_when_it_prints_the_template_arguments() {
+    let lib = "#let t = state(\"t\", none)\n#let conf(title: none, body) = { t.update(title); body }\n#let title-slide() = page(context t.get())";
+    let doc = "#import \"/lib.typ\": conf, title-slide\n#show: conf.with(title: [My title])\n#title-slide()\n\n= First\n\nBody.";
+    let mut engine = Engine::new();
+    engine.world.set_file("/lib.typ", lib.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#title-slide()")], 0.0));
+
+    assert_eq!((rect.page, rect.whole), (0, true));
+}
+
+#[test]
+fn regions_should_share_whole_pages_among_calls_in_a_row() {
+    let lib = "#let cover() = page[Cover]\n#let decl() = page[Declaration]\n#let outline-page() = { page[Contents 1]; page[Contents 2] }";
+    let doc = "#import \"/lib.typ\": cover, decl, outline-page\n#cover()\n\n#decl()\n\n#outline-page()\n\n= First\n\nBody.";
+    let mut engine = Engine::new();
+    engine.world.set_file("/lib.typ", lib.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let rects = engine.regions(
+        "/doc.typ",
+        &[range_of(doc, "#cover()"), range_of(doc, "#decl()"), range_of(doc, "#outline-page()")],
+        0.0,
+    );
+    let pages: Vec<Vec<usize>> = rects.iter().map(|r| r.iter().map(|rect| rect.page).collect()).collect();
+
+    assert_eq!(pages, vec![vec![0], vec![1], vec![2, 3]]);
+}
+
+#[test]
+fn regions_should_give_a_call_its_page_when_comments_are_requested_before_it() {
+    let lib = "#let cover() = page[Cover]\n#let decl() = page[Declaration]\n#let abstract(body) = page[Abstract]\n#let outline-page() = page[Contents]";
+    let doc = "#import \"/lib.typ\": *\n// Cover\n#cover()\n\n// Declaration\n#decl()\n\n#abstract[Not drawn.]\n\n#outline-page()\n\n= First\n\nBody.";
+    let mut engine = Engine::new();
+    engine.world.set_file("/lib.typ", lib.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let rects = engine.regions(
+        "/doc.typ",
+        &[
+            range_of(doc, "// Cover"),
+            range_of(doc, "#cover()"),
+            range_of(doc, "// Declaration"),
+            range_of(doc, "#decl()"),
+            range_of(doc, "#outline-page()"),
+        ],
+        0.0,
+    );
+    let pages: Vec<Vec<usize>> = rects.iter().map(|r| r.iter().map(|rect| rect.page).collect()).collect();
+
+    // The abstract (page 2) draws nothing of the source: the declaration
+    // doesn't take its page, and the outline counts back from the heading.
+    assert_eq!(pages, vec![vec![], vec![0], vec![], vec![1], vec![3]]);
+}
+
+#[test]
+fn regions_should_cover_a_package_call_nested_in_a_block() {
+    let lib = "#let mark() = rect(width: 40pt, height: 20pt)";
+    let doc = "#import \"/lib.typ\": mark\nIntro.\n\n#block[\n  #mark()\n]\n\nOutro.";
+    let mut engine = Engine::new();
+    engine.world.set_file("/lib.typ", lib.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#mark()")], 0.0));
+
+    // 20pt, plus the stroke.
+    assert!((rect.height - 20.0).abs() < 2.0, "{rect:?}");
+}
+
+#[test]
+fn regions_should_not_give_an_include_the_title_page_a_template_draws() {
+    let chapter = "Chapter text.";
+    // The template is in a package, or in the page itself: not a project file.
+    let doc = "#let template(body) = { page[Title page]; body }\n#show: template\n\n#include \"/chapter.typ\"";
+    let mut engine = Engine::new();
+    engine.world.set_file("/chapter.typ", chapter.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let rects = engine.regions("/doc.typ", &[range_of(doc, "#include \"/chapter.typ\"")], 0.0);
+
+    let pages: Vec<usize> = rects[0].iter().map(|rect| rect.page).collect();
+    assert_eq!(pages, vec![1]);
+}

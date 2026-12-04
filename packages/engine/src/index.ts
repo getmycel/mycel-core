@@ -255,6 +255,8 @@ export interface PageRect {
   y: number;
   width: number;
   height: number;
+  /** The block filled this whole page (a template's cover or title page). */
+  whole?: boolean;
 }
 
 /** A page of a block rendered on its own (`MycelEngine.renderSnippet`). */

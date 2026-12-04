@@ -13,7 +13,7 @@ use typst::layout::{Abs, Frame, FrameItem, Point, Rect, Transform};
 use typst::model::OutlineEntry;
 use typst::text::{FontStyle, TextItem};
 use typst::visualize::Paint;
-use typst::syntax::{FileId, LinkedNode, Source, Span};
+use typst::syntax::{FileId, LinkedNode, Source, Span, SyntaxKind, VirtualRoot, ast};
 
 /// A rectangle on a page of the compiled document, in points from the page's
 /// top left corner (the units of the page SVG's `viewBox`).
@@ -29,6 +29,10 @@ pub struct PageRect {
     pub width: f64,
     /// Height in points.
     pub height: f64,
+    /// The block filled this whole page and drew nothing of its own source
+    /// on it (a template's cover or title page), so the rectangle is the page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 /// How a run of text is set: enough to give an editor heading the same look.
@@ -121,6 +125,8 @@ struct Drawn {
     range: Option<Range<usize>>,
     /// The text of a text run, how it is set, and its advance on the page.
     text: Option<TextRun>,
+    /// It came from another file of the project (an `#include`d chapter).
+    project: bool,
 }
 
 /// The source range of every span in one file, found in one walk of its
@@ -144,6 +150,12 @@ impl SpanIndex {
         let mut ranges = HashMap::new();
         walk(&LinkedNode::new(source.root()), &mut ranges);
         Self { id: source.id(), ranges }
+    }
+
+    /// Whether `span` is in another file of the project (an `#include`d
+    /// chapter), not in this one or a package.
+    fn is_other_project_file(&self, span: Span) -> bool {
+        span.id().is_some_and(|id| id != self.id && matches!(id.root(), VirtualRoot::Project))
     }
 
     /// The range `span` covers, if it is in this file.
@@ -225,7 +237,8 @@ fn collect(
         // Items from elsewhere (a package's function, template code) are kept
         // too: `regions` falls back on them for a call that draws nothing of
         // its own source, and `texts` reads their text.
-        out.push(Drawn { bounds, range, text: text_run });
+        let project = spans.iter().any(|span| source.is_other_project_file(*span));
+        out.push(Drawn { bounds, range, text: text_run, project });
     }
 }
 
@@ -233,7 +246,71 @@ fn collect(
 struct PageItems {
     drawn: Vec<Drawn>,
     column: Option<Bounds>,
+    /// The text columns inside `column`, left to right, when the page has
+    /// more than one (see [`text_columns`]); empty for a single column.
+    columns: Vec<(Abs, Abs)>,
+    width: Abs,
     height: Abs,
+}
+
+/// Lines wider than this share of the drawn area span the page: a
+/// single-column page is mostly such lines.
+const SPANNING: f64 = 0.7;
+/// The narrowest gap between text runs (points) that separates columns.
+const GUTTER: f64 = 6.0;
+/// The fewest text runs a column needs, so a stray label isn't one.
+const COLUMN_RUNS: usize = 3;
+/// The narrowest column, as a share of the drawn area.
+const MIN_COLUMN: f64 = 0.2;
+
+/// The text columns of a page, found from where its text runs sit: when
+/// most runs are narrower than [`SPANNING`] of the drawn area and their
+/// horizontal extents leave gaps of at least [`GUTTER`], each covered stretch
+/// with [`COLUMN_RUNS`] runs or more is a column. Empty when the page has one
+/// column (or too little text to tell).
+fn text_columns(drawn: &[Drawn], area: Option<Bounds>) -> Vec<(Abs, Abs)> {
+    let Some(area) = area else { return Vec::new() };
+    let full = (area.max.x - area.min.x).to_pt();
+    let runs: Vec<(Abs, Abs)> = drawn
+        .iter()
+        .filter_map(|d| d.text.as_ref().map(|t| (t.start_x.min(t.end_x), t.start_x.max(t.end_x))))
+        .filter(|(start, end)| end > start)
+        .collect();
+    let narrow: Vec<(Abs, Abs)> = runs.iter().copied().filter(|(start, end)| (*end - *start).to_pt() <= full * SPANNING).collect();
+    if runs.len() < COLUMN_RUNS * 2 || narrow.len() * 2 < runs.len() {
+        return Vec::new();
+    }
+    let mut sorted = narrow;
+    sorted.sort_by_key(|run| run.0);
+    let mut stretches: Vec<(Abs, Abs, usize)> = Vec::new();
+    for (start, end) in sorted {
+        match stretches.last_mut() {
+            Some(last) if start.to_pt() < last.1.to_pt() + GUTTER => {
+                last.1 = last.1.max(end);
+                last.2 += 1;
+            }
+            _ => stretches.push((start, end, 1)),
+        }
+    }
+    // A column is a fifth of the area or more, so a table's cells aren't columns.
+    let columns: Vec<(Abs, Abs)> = stretches
+        .into_iter()
+        .filter(|s| s.2 >= COLUMN_RUNS && (s.1 - s.0).to_pt() >= full * MIN_COLUMN)
+        .map(|s| (s.0, s.1))
+        .collect();
+    if columns.len() < 2 { Vec::new() } else { columns }
+}
+
+/// The horizontal extent a block's crop should have on `page`: its own text
+/// column when the page has several and the block sits inside one, else the
+/// page's whole drawn area.
+fn crop_extent(page: &PageItems, block: Bounds) -> Option<(Abs, Abs)> {
+    let area = page.column?;
+    let own = page.columns.iter().find(|(start, end)| {
+        let slack = Abs::pt(GUTTER);
+        block.min.x >= *start - slack && block.max.x <= *end + slack
+    });
+    Some(own.copied().unwrap_or((area.min.x, area.max.x)))
 }
 
 /// Vertical distance (points) within which items drawn by other files still
@@ -243,15 +320,19 @@ const FOREIGN_GAP: f64 = 24.0;
 /// For each of `ranges` (byte ranges into `source`), the area on each page
 /// that the items it produced cover, at most one rectangle per page.
 ///
-/// Horizontally each rectangle spans the page's whole drawn area (the text
-/// column, roughly), so a block shows at the width it has on the page and
-/// decorations a template draws around it aren't cut off; vertically it
-/// spans the block's own items, plus `pad` points above and below.
+/// Horizontally each rectangle spans the block's text column (see
+/// [`text_columns`]), or the page's whole drawn area on a single-column page,
+/// so a block shows at the width it has on the page and decorations a
+/// template draws around it aren't cut off; vertically it spans the block's
+/// own items, plus `pad` points above and below. A rectangle the next page
+/// repeats exactly (a subslide) is left out.
 ///
 /// A call to a package's function (a plugin's card, a template's box) often
 /// draws nothing whose span is in `source`: everything comes from the
-/// package. Such a block gets the items from other files that sit right
-/// after the block before it (see [`foreign_block`]).
+/// package. Such a block gets the whole pages it filled (see
+/// [`foreign_pages`], marked [`PageRect::whole`]), or else the items from
+/// other files that sit right after the block before it (see
+/// [`foreign_block`]).
 pub(crate) fn regions(
     pages: &[typst_layout::Page],
     source: &Source,
@@ -259,26 +340,37 @@ pub(crate) fn regions(
     pad: f64,
 ) -> Vec<Vec<PageRect>> {
     let index = SpanIndex::new(source);
+    let setup = setup_end(source);
     let pages: Vec<PageItems> = pages
         .iter()
         .map(|page| {
             let (mut drawn, mut column) = (Vec::new(), None);
             collect(&page.frame, Transform::identity(), &index, &mut drawn, &mut column, &mut Vec::new(), &mut Vec::new());
-            PageItems { drawn, column, height: page.frame.height() }
+            let columns = text_columns(&drawn, column);
+            PageItems { drawn, column, columns, width: page.frame.width(), height: page.frame.height() }
         })
         .collect();
     let rect = |index: usize, block: Bounds| -> Option<PageRect> {
         let page = &pages[index];
-        let column = page.column?;
+        let (left, right) = crop_extent(page, block)?;
         let top = (block.min.y.to_pt() - pad).max(0.0);
         let bottom = (block.max.y.to_pt() + pad).min(page.height.to_pt());
         Some(PageRect {
             page: index,
-            x: column.min.x.to_pt(),
+            x: left.to_pt(),
             y: top,
-            width: (column.max.x - column.min.x).max(Abs::zero()).to_pt(),
+            width: (right - left).max(Abs::zero()).to_pt(),
             height: (bottom - top).max(0.0),
+            whole: false,
         })
+    };
+    let whole = |index: usize| PageRect {
+        page: index,
+        x: 0.0,
+        y: 0.0,
+        width: pages[index].width.to_pt(),
+        height: pages[index].height.to_pt(),
+        whole: true,
     };
     // A requested range that draws nothing of its own (an `#import` line)
     // shouldn't claim the next call's output: of several in a row, the last
@@ -287,6 +379,10 @@ pub(crate) fn regions(
         pages.iter().any(|p| p.drawn.iter().any(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end)))
     };
     let silent: Vec<bool> = ranges.iter().map(|r| !draws_own(r)).collect();
+    // Comments and setup statements draw no output of their own, so they
+    // claim none and don't hold it back from the call after them.
+    let setup_only: Vec<bool> = ranges.iter().zip(&silent).map(|(&r, &quiet)| quiet && only_setup(source, r)).collect();
+    let claimed = whole_page_claims(&pages, source, setup, ranges, &silent, &setup_only);
     ranges
         .iter()
         .enumerate()
@@ -300,19 +396,251 @@ pub(crate) fn regions(
                 })
                 .collect();
             // A later silent range with no drawn block in between takes the output instead.
-            let later_silent = ranges.iter().zip(&silent).any(|(&(s, e), &quiet)| {
-                quiet && s >= end && (s, e) != (start, end) && !own_between(&pages, end, s)
+            let later_silent = ranges.iter().zip(silent.iter().zip(&setup_only)).any(|(&(s, e), (&quiet, &skip))| {
+                quiet && !skip && s >= end && (s, e) != (start, end) && !own_between(&pages, end, s)
             });
-            if rects.is_empty()
-                && silent[i]
-                && !later_silent
-                && let Some((index, block)) = foreign_block(&pages, start, end)
-            {
-                rects.extend(rect(index, block));
+            if rects.is_empty() && silent[i] && !setup_only[i] {
+                if !claimed[i].is_empty() {
+                    rects.extend(claimed[i].iter().map(|&page| whole(page)));
+                } else if !later_silent && let Some((index, block)) = foreign_block(&pages, start, end) {
+                    rects.extend(rect(index, block));
+                }
             }
+            without_repeats(&mut rects, &pages, start, end);
             rects
         })
         .collect()
+}
+
+/// The whole pages each range filled (see [`foreign_pages`]). Silent ranges
+/// in a row with only comments or setup statements between them (`#cover`,
+/// `#decl-page`, `#outline-page`) share the pages between the blocks around
+/// them in order: one page each, and the last takes the rest; with fewer
+/// pages than calls, the last calls get one each. When other source that
+/// could have drawn but didn't (text in a missing font) sits just before the
+/// run, the pages are counted from the back instead; just after it, the
+/// last call takes one page; on both sides, the run claims nothing. Ranges
+/// that only set up the document or hold comments (see [`only_setup`]) are
+/// passed over: they claim nothing. An `#include` is a run of its own and
+/// claims every page with something from another file of the project on
+/// it. Each run claims only pages after the ones claimed before it. Ranges
+/// out of source order claim nothing.
+fn whole_page_claims(
+    pages: &[PageItems],
+    source: &Source,
+    setup: usize,
+    ranges: &[(usize, usize)],
+    silent: &[bool],
+    skip: &[bool],
+) -> Vec<Vec<usize>> {
+    let mut claimed = vec![Vec::new(); ranges.len()];
+    if !ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0) {
+        return claimed;
+    }
+    let calls: Vec<usize> = (0..ranges.len()).filter(|&i| !skip[i]).collect();
+    let mut floor = 0;
+    let mut k = 0;
+    while k < calls.len() {
+        let first = calls[k];
+        if !silent[first] {
+            k += 1;
+            continue;
+        }
+        let is_include = |call: usize| source.text().get(ranges[call].0..ranges[call].1).is_some_and(|text| text.trim_start().starts_with("#include"));
+        // An `#include` is a run of its own: its pages are the ones with its file on them.
+        let includes = is_include(first);
+        let mut end = k;
+        while let Some(&next) = calls.get(end + 1) {
+            let gap = (ranges[calls[end]].1, ranges[next].0);
+            if includes || is_include(next) || !silent[next] || own_between(pages, gap.0, gap.1) || !only_setup(source, gap) {
+                break;
+            }
+            end += 1;
+        }
+        let run = &calls[k..=end];
+        let last = run[run.len() - 1];
+        let foreign = foreign_pages(pages, source, setup, (ranges[first].0, ranges[last].1), includes);
+        let filled: Vec<usize> = foreign.pages.into_iter().filter(|&page| page >= floor).collect();
+        // Source between the run and the blocks drawn around it that could
+        // have drawn (an `#abstract[..]` whose text is in a missing font)
+        // may have filled some of these pages too.
+        let clean_before = only_setup(source, (foreign.before, ranges[first].0));
+        let clean_after = only_setup(source, (ranges[last].1, foreign.after));
+        let mut taken = None;
+        if includes {
+            // Its pages show its file: all of them.
+            taken = filled.last().copied();
+            claimed[first] = filled;
+        } else if clean_before && filled.len() >= run.len() {
+            // From the front, one page each; the last takes the rest when
+            // nothing else can have drawn after it.
+            for (&call, &page) in run.iter().zip(&filled) {
+                claimed[call] = vec![page];
+                taken = Some(page);
+            }
+            if clean_after && filled.len() > run.len() {
+                claimed[last] = filled[run.len() - 1..].to_vec();
+                taken = filled.last().copied();
+            }
+        } else if clean_before || clean_after {
+            // From the back, one page each: with fewer pages than calls, the
+            // calls nearest the next drawn block made them.
+            for (&call, &page) in run.iter().rev().zip(filled.iter().rev()) {
+                claimed[call] = vec![page];
+                taken = taken.or(Some(page));
+            }
+        }
+        if let Some(page) = taken {
+            floor = page + 1;
+        }
+        k = end + 1;
+    }
+    claimed
+}
+
+/// Whether the source in `start..end` holds only setup statements
+/// (`#import`, `#let`, `#set`, `#show`) and comments: it can't draw a page
+/// of its own. The range is read at the depth it sits at: a block inside a
+/// content block (`#box[..]`) is read among that block's children.
+fn only_setup(source: &Source, (start, end): (usize, usize)) -> bool {
+    if start >= end {
+        return true;
+    }
+    // The innermost node holding the whole range (and more than it).
+    let mut parent = LinkedNode::new(source.root());
+    while let Some(child) = parent
+        .children()
+        .find(|c| c.range().start <= start && c.range().end >= end && c.range() != (start..end))
+    {
+        parent = child;
+    }
+    let nodes: Vec<LinkedNode> = parent
+        .children()
+        .filter(|node| node.range().start >= start && node.range().end <= end)
+        .collect();
+    if nodes.is_empty() {
+        return source.text().get(start..end).is_some_and(|text| text.trim().is_empty());
+    }
+    let mut i = 0;
+    while let Some(node) = nodes.get(i) {
+        match node.kind() {
+            SyntaxKind::Space | SyntaxKind::Parbreak | SyntaxKind::LineComment | SyntaxKind::BlockComment | SyntaxKind::Semicolon => i += 1,
+            SyntaxKind::Hash => match nodes.get(i + 1).map(|n| n.kind()) {
+                Some(SyntaxKind::ShowRule | SyntaxKind::SetRule | SyntaxKind::LetBinding | SyntaxKind::ModuleImport) => i += 2,
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Where the document's setup ends: the byte offset after the last
+/// `#show:` everything-rule among the statements at its top (imports,
+/// `#let`, `#set`, `#show`, comments), or 0. What a template draws from there
+/// (the title in its `.with(..)`, a `#let info = (..)`) lands on its cover
+/// page, so it isn't the block before the cover.
+fn setup_end(source: &Source) -> usize {
+    let nodes: Vec<LinkedNode> = LinkedNode::new(source.root()).children().collect();
+    let mut end = 0;
+    let mut i = 0;
+    while let Some(node) = nodes.get(i) {
+        match node.kind() {
+            SyntaxKind::Space | SyntaxKind::Parbreak | SyntaxKind::LineComment | SyntaxKind::BlockComment => i += 1,
+            SyntaxKind::Hash => {
+                let Some(expr) = nodes.get(i + 1) else { break };
+                match expr.kind() {
+                    SyntaxKind::ShowRule => {
+                        if expr.cast::<ast::ShowRule>().is_some_and(|show| show.selector().is_none()) {
+                            end = expr.range().end;
+                        }
+                    }
+                    SyntaxKind::ModuleImport | SyntaxKind::LetBinding | SyntaxKind::SetRule => {}
+                    _ => break,
+                }
+                i += 2;
+                if nodes.get(i).is_some_and(|n| n.kind() == SyntaxKind::Semicolon) {
+                    i += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    end
+}
+
+/// The pages a block that drew nothing of its own may have filled, from
+/// [`foreign_pages`].
+struct Foreign {
+    /// The pages, in order.
+    pages: Vec<usize>,
+    /// Where the source drawn before the block ends (or [`setup_end`]).
+    before: usize,
+    /// Where the source drawn after the block starts (or the source's end).
+    after: usize,
+}
+
+/// The whole pages a block that drew nothing of its own filled (a template's
+/// `#cover-page(..)` or `#title-slide(..)`): the pages after the one with the
+/// block before it and before the one with the block after it, where
+/// something was drawn but nothing from this block or a later one. Earlier
+/// source on them is allowed: a running header repeats the title. Source
+/// before `setup` (see [`setup_end`]) doesn't count as the block before.
+/// For `#include`s, only pages with something drawn from another file of the
+/// project count, so a title page the template draws isn't the chapter's.
+fn foreign_pages(pages: &[PageItems], source: &Source, setup: usize, (start, end): (usize, usize), includes: bool) -> Foreign {
+    let own = || {
+        pages
+            .iter()
+            .enumerate()
+            .flat_map(|(index, page)| page.drawn.iter().filter_map(move |d| d.range.clone().map(|r| (index, r))))
+    };
+    let prev = own()
+        .filter(|(_, r)| r.end <= start && r.start >= setup)
+        .max_by(|a, b| a.1.end.cmp(&b.1.end).then(a.0.cmp(&b.0)));
+    let next = own().filter(|(_, r)| r.start >= end).min_by(|a, b| a.1.start.cmp(&b.1.start).then(a.0.cmp(&b.0)));
+    let from = prev.as_ref().map_or(0, |(page, _)| page + 1);
+    let to = next.as_ref().map_or(pages.len(), |(page, _)| *page);
+    let filled = (from..to)
+        .filter(|&index| {
+            let page = &pages[index];
+            !page.drawn.is_empty()
+                && page.drawn.iter().all(|d| d.range.as_ref().is_none_or(|r| r.end <= start))
+                && (!includes || page.drawn.iter().any(|d| d.project))
+        })
+        .collect();
+    Foreign {
+        pages: filled,
+        before: prev.map_or(setup.min(start), |(_, r)| r.end),
+        after: next.map_or(source.text().len(), |(_, r)| r.start),
+    }
+}
+
+/// Drops a rectangle that the next page repeats (a slide's block shown again
+/// on each of its subslides), keeping the last, complete one: the same place
+/// and the same text of the range `start..end`. A block that goes on to the
+/// next page has the same place when it fills both, but other text.
+fn without_repeats(rects: &mut Vec<PageRect>, pages: &[PageItems], start: usize, end: usize) {
+    let text = |page: usize| -> String {
+        pages[page]
+            .drawn
+            .iter()
+            .filter(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end))
+            .filter_map(|d| d.text.as_ref().map(|t| t.text.as_str()))
+            .collect()
+    };
+    let same = |a: &PageRect, b: &PageRect| {
+        b.page == a.page + 1
+            && (a.x - b.x).abs() < 0.5
+            && (a.y - b.y).abs() < 0.5
+            && (a.width - b.width).abs() < 0.5
+            && (a.height - b.height).abs() < 0.5
+            && !a.whole
+            && text(a.page) == text(b.page)
+    };
+    let repeated: Vec<bool> = (0..rects.len()).map(|i| rects.get(i + 1).is_some_and(|next| same(&rects[i], next))).collect();
+    let mut flags = repeated.into_iter();
+    rects.retain(|_| !flags.next().unwrap_or(false));
 }
 
 /// Whether anything was drawn from the source between byte offsets `from` and `to`.

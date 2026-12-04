@@ -32,6 +32,11 @@ export interface RenderCrop {
    * image is transparent ink, shown over the editor's background.
    */
   opaque?: boolean;
+  /**
+   * The crop is a whole page the block filled (a template's cover or title
+   * page). Such blocks show as a row of page thumbnails.
+   */
+  page?: boolean;
 }
 
 /** The rendering of the block at `path`: one crop per page it reaches. */
@@ -83,18 +88,24 @@ export function cropsKey(crops: readonly RenderCrop[] | undefined): string {
 
 /**
  * The element showing `crops`, stacked (a block across pages has one per
- * page). Each crop keeps its aspect ratio and fills the available width;
- * all sizes are percentages of that width, so it scales with the editor.
+ * page). Each crop keeps its aspect ratio and fills the available width, up
+ * to `--render-pt` CSS pixels per point, so a narrow column isn't blown up
+ * past the editor's text size; all sizes are percentages of that width, so
+ * it scales with the editor. Whole pages (`RenderCrop.page`) are a row of
+ * thumbnails instead.
  */
 export function renderElement(crops: readonly RenderCrop[]): HTMLElement {
   const root = document.createElement("span");
   root.className = "block-render";
+  const pages = crops.length > 0 && crops.every((crop) => crop.page);
+  if (pages) root.dataset.pages = "";
   for (const crop of crops) {
     if (crop.width <= 0 || crop.height <= 0) continue;
     const frame = document.createElement("span");
     frame.className = "block-render-crop";
     if (crop.opaque) frame.dataset.opaque = "";
     frame.style.aspectRatio = `${crop.width} / ${crop.height}`;
+    if (!pages) frame.style.maxInlineSize = `min(100%, calc(${crop.width} * var(--render-pt, 1.6px)))`;
     const image = document.createElement("img");
     image.src = crop.url;
     image.alt = "";
