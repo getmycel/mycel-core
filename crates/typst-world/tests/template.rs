@@ -142,3 +142,44 @@ fn template_starter_for_should_reject_paths_outside_the_template() {
 
     assert!(matches!(result, Err(TemplateError::MissingEntrypoint { .. })));
 }
+
+#[test]
+fn template_starter_for_should_keep_a_sibling_starter_the_chosen_one_includes() {
+    let main = format!("{STARTER}#include \"long-report.typ\"\n");
+    let engine = engine_with(&[
+        ("typst.toml", MANIFEST),
+        ("lib.typ", "#let conf(body) = body\n#let long-report(title: none, body) = body"),
+        ("template/main.typ", main.as_str()),
+        ("template/long-report.typ", REPORT),
+    ]);
+    let starter = engine.template_starter(SPEC).expect("a template");
+
+    assert!(starter.files.contains(&"long-report.typ".to_owned()), "{:?}", starter.files);
+}
+
+#[test]
+fn template_starter_should_keep_a_copy_of_an_entrypoint_that_reads_itself() {
+    let main = format!("{STARTER}#raw(read(\"main.typ\"))\n");
+    let engine = engine_with(&[("typst.toml", MANIFEST), ("lib.typ", "#let conf(body) = body"), ("template/main.typ", main.as_str())]);
+    let starter = engine.template_starter(SPEC).expect("a template");
+
+    assert!(starter.files.contains(&"main.typ".to_owned()), "{:?}", starter.files);
+}
+
+#[test]
+fn template_starter_should_keep_starters_included_through_another_one() {
+    let chapter = "#import \"@preview/demo:0.1.0\": conf\n#show: conf\n#include \"section.typ\"\n";
+    let section = "#import \"@preview/demo:0.1.0\": conf\n#show: conf\n= Section\n";
+    let main = format!("{STARTER}#include \"chapter.typ\"\n");
+    let engine = engine_with(&[
+        ("typst.toml", MANIFEST),
+        ("lib.typ", "#let conf(body) = body"),
+        ("template/main.typ", main.as_str()),
+        ("template/chapter.typ", chapter),
+        ("template/section.typ", section),
+        ("template/unused.typ", section),
+    ]);
+    let starter = engine.template_starter(SPEC).expect("a template");
+
+    assert_eq!(starter.files, ["chapter.typ", "section.typ"]);
+}

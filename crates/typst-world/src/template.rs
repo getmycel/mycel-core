@@ -125,7 +125,7 @@ impl Engine {
     /// `entrypoint` names it (relative to the template directory, as
     /// [`TemplateStarter::starters`] lists them); `None` is the
     /// `[template]` entrypoint. The other starters' main files are left out
-    /// of [`TemplateStarter::files`].
+    /// of [`TemplateStarter::files`], unless this one names them.
     ///
     /// # Errors
     /// As [`Engine::template_starter`], and when `entrypoint` isn't a
@@ -162,10 +162,42 @@ impl Engine {
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .ok_or_else(|| TemplateError::MissingEntrypoint { spec: spec.to_owned(), path: entry_path.clone() })?
             .to_owned();
-        let others: Vec<String> = starters.iter().map(|s| format!("{dir}{}", s.entrypoint)).collect();
+        // Other starters' main files are left out, unless a kept file names
+        // them: a starter `#include`s a sibling that also applies the
+        // template (vienna-tech's `sections.typ`), which may include another
+        // (tlacuache's `capitulo1.typ` → `seccion1.typ`).
+        let mut others: Vec<String> = starters
+            .iter()
+            .filter(|s| s.entrypoint != entrypoint)
+            .map(|s| format!("{dir}{}", s.entrypoint))
+            .collect();
+        let mut named: Vec<String> = paths
+            .iter()
+            .filter(|path| is_typ(path) && !others.contains(path))
+            .chain(std::iter::once(&entry_path))
+            .filter_map(|path| self.world.package_bytes(spec, path))
+            .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+            .map(str::to_owned)
+            .collect();
+        while let Some(text) = named.pop() {
+            others.retain(|other| {
+                let name = other.strip_prefix(&dir).unwrap_or(other);
+                if !text.contains(name) {
+                    return true;
+                }
+                if let Some(kept) = self.world.package_bytes(spec, other).and_then(|bytes| std::str::from_utf8(bytes).ok()) {
+                    named.push(kept.to_owned());
+                }
+                false
+            });
+        }
+        // The entrypoint becomes the page's main file under another name. A
+        // starter that names its own file (min-manual's `read("manual.typ")`)
+        // keeps a copy of it under that name, which later edits don't follow.
+        let names_itself = source.contains(&format!("\"{entrypoint}\""));
         let files = paths
             .iter()
-            .filter(|path| **path != entry_path && !others.contains(path))
+            .filter(|path| (**path != entry_path || names_itself) && !others.contains(path))
             .filter_map(|path| path.strip_prefix(&dir))
             .map(str::to_owned)
             .collect();
