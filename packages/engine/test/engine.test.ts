@@ -12,6 +12,7 @@ import {
   blocksToTypst,
   cachedPackages,
   cursorOffset,
+  describeRequest,
   directFetcher,
   sourceOffsetFromText,
   templateCatalog,
@@ -202,6 +203,46 @@ describe("WasmEngine", () => {
     expect(starter.entrypoint).toBe("main.typ");
     expect(starter.source).toStartWith('#import "@preview/demo:0.1.0"');
     expect(starter.files.map((f) => [f.path, new TextDecoder().decode(f.data)])).toEqual([["refs.bib", "@book{a}"]]);
+  });
+
+  /** A fetcher serving `@preview/chain-1` … `chain-<depth>`, each importing the next. */
+  function chainFetcher(depth: number): Fetcher & { calls: string[] } {
+    const fetcher = fakeFetcher();
+    return {
+      ...fetcher,
+      async package(spec) {
+        fetcher.calls.push(spec);
+        const n = Number(spec.match(/chain-(\d+)/)?.[1]);
+        const lib = n < depth ? `#import "@preview/chain-${n + 1}:0.1.0": v\n` : "#let v = [deep]\n";
+        return tarGz({
+          "typst.toml": `[package]\nname = "chain-${n}"\nversion = "0.1.0"\nentrypoint = "lib.typ"\n`,
+          "lib.typ": lib,
+        });
+      },
+    };
+  }
+
+  test("compileSettled should settle a package chain deeper than ten levels", async () => {
+    // Universe templates need up to 18 rounds: each pass finds one more package.
+    const fetcher = chainFetcher(15);
+    const engine = engineWithFonts(fetcher);
+    await engine.setMain('#import "@preview/chain-1:0.1.0": v\n#v');
+    const lasts: boolean[] = [];
+    const out = await engine.compileSettled((_, last) => lasts.push(last));
+    expect(out.ok).toBe(true);
+    expect(out.requests).toEqual([]);
+    expect(fetcher.calls).toHaveLength(15);
+    expect(lasts).toEqual([...Array<boolean>(15).fill(false), true]);
+  });
+
+  test("compileSettled should stop at the round cap and leave the rest unresolved", async () => {
+    const engine = engineWithFonts(chainFetcher(60));
+    await engine.setMain('#import "@preview/chain-1:0.1.0": v\n#v');
+    const lasts: boolean[] = [];
+    const out = await engine.compileSettled((_, last) => lasts.push(last));
+    expect(lasts.at(-1)).toBe(true);
+    expect(lasts.filter(Boolean)).toHaveLength(1);
+    expect(out.requests.map(describeRequest)).toEqual(["@preview/chain-50:0.1.0"]);
   });
 
   test("forgets a removed project file", async () => {

@@ -31,6 +31,28 @@ export type Request =
   /** A font family the document names but the engine lacks (lowercase, e.g. `tex gyre termes`). */
   | { type: "font"; family: string };
 
+/** The same id for the same package, font or resource. */
+export function requestId(request: Request): string {
+  if (request.type === "package") return `p:${request.spec}`;
+  if (request.type === "font") return `f:${request.family}`;
+  return `r:${request.kind}:${request.key}`;
+}
+
+/** What a request is after, for people: `@preview/x:1.0.0`, `font inter`, or the resource's URL. */
+export function describeRequest(request: Request): string {
+  if (request.type === "package") return request.spec;
+  if (request.type === "font") return `font ${request.family}`;
+  const url = request.descriptor.url;
+  return typeof url === "string" ? url : request.kind;
+}
+
+/**
+ * Safety cap on fetch-and-retry rounds. Progress is what keeps a loop going
+ * (see `MycelEngine.settle`); Universe templates need up to about 18 rounds,
+ * as packages pull in packages one level at a time.
+ */
+const MAX_SETTLE_ROUNDS = 50;
+
 /** A compile for Typst's HTML target (see `MycelEngine.html`). */
 export interface HtmlOutput {
   /** The page, or `null` if the HTML compile or export failed. */
@@ -649,26 +671,20 @@ export class MycelEngine {
    * The functions the package `spec` exports, sorted by name. Fetches the
    * package (and packages it imports) first when they aren't loaded yet.
    */
-  async packageFunctions(spec: string, maxRounds = 10): Promise<FunctionInfo[]> {
-    for (let round = 0; round < maxRounds; round++) {
-      const found = await this.core.packageFunctions(spec);
-      if (found.requests.length === 0) return found.functions;
-      await Promise.all(found.requests.map((request) => this.fetch(request)));
-    }
-    throw new Error(`package ${spec}: requests did not settle after ${maxRounds} rounds`);
+  async packageFunctions(spec: string): Promise<FunctionInfo[]> {
+    const found = await this.settle(() => this.core.packageFunctions(spec));
+    unresolvedError(`package ${spec}`, found.requests);
+    return found.functions;
   }
 
   /**
    * The plugin manifest (`[tool.mycel]`) of the package `spec`. Fetches the
    * package first when it isn't loaded. Rejects when it isn't a plugin.
    */
-  async pluginManifest(spec: string, maxRounds = 10): Promise<PluginManifest> {
-    for (let round = 0; round < maxRounds; round++) {
-      const { requests, ...manifest } = await this.core.pluginManifest(spec);
-      if (requests.length === 0) return manifest;
-      await Promise.all(requests.map((request) => this.fetch(request)));
-    }
-    throw new Error(`package ${spec}: requests did not settle after ${maxRounds} rounds`);
+  async pluginManifest(spec: string): Promise<PluginManifest> {
+    const { requests, ...manifest } = await this.settle(() => this.core.pluginManifest(spec));
+    unresolvedError(`package ${spec}`, requests);
+    return manifest;
   }
 
   /** The plugins built into the engine (always installed). */
@@ -682,23 +698,18 @@ export class MycelEngine {
    * the package first when it isn't loaded yet.
    */
   /** A template's starter (`entrypoint` picks one of several, see `starters`), fetching the package first. */
-  async templateStarter(spec: string, entrypoint?: string, maxRounds = 10): Promise<TemplateStarter> {
-    for (let round = 0; round < maxRounds; round++) {
-      const found = await this.core.templateStarter(spec, entrypoint);
-      if (found.requests.length === 0) {
-        const files = await Promise.all(
-          found.files.map(async (path) => ({ path, data: await this.core.templateFile(spec, path) })),
-        );
-        return {
-          entrypoint: found.entrypoint,
-          source: found.source,
-          files: files.flatMap((f) => (f.data ? [{ path: f.path, data: f.data }] : [])),
-          starters: found.starters ?? [],
-        };
-      }
-      await Promise.all(found.requests.map((request) => this.fetch(request)));
-    }
-    throw new Error(`template ${spec}: requests did not settle after ${maxRounds} rounds`);
+  async templateStarter(spec: string, entrypoint?: string): Promise<TemplateStarter> {
+    const found = await this.settle(() => this.core.templateStarter(spec, entrypoint));
+    unresolvedError(`template ${spec}`, found.requests);
+    const files = await Promise.all(
+      found.files.map(async (path) => ({ path, data: await this.core.templateFile(spec, path) })),
+    );
+    return {
+      entrypoint: found.entrypoint,
+      source: found.source,
+      files: files.flatMap((f) => (f.data ? [{ path: f.path, data: f.data }] : [])),
+      starters: found.starters ?? [],
+    };
   }
 
   pdf(): Promise<Uint8Array> {
@@ -717,29 +728,40 @@ export class MycelEngine {
   /**
    * Compile, fetch everything requested, and recompile until nothing is
    * pending. `onPass` receives every intermediate result, so a preview can
-   * show "loading" placeholders immediately and fill in as data arrives.
+   * show "loading" placeholders immediately and fill in as data arrives;
+   * `last` is true for the result this returns. Requests still in that
+   * result couldn't be resolved (see `settle`), so nothing more will arrive.
    */
-  async compileSettled(
-    onPass?: (output: CompileOutput) => void,
-    maxPasses = 10,
-  ): Promise<CompileOutput> {
-    let output = await this.compile();
-    onPass?.(output);
-    for (let pass = 1; pass < maxPasses && output.requests.length > 0; pass++) {
-      await Promise.all(output.requests.map((request) => this.fetch(request)));
-      output = await this.compile();
-      onPass?.(output);
+  compileSettled(onPass?: (output: CompileOutput, last: boolean) => void): Promise<CompileOutput> {
+    return this.settle(() => this.compile(), onPass);
+  }
+
+  /**
+   * Run `step`, fetch what it requests and run it again, until it requests
+   * nothing. Rounds continue while they bring requests not fetched before in
+   * this loop; a round that only repeats fetched ones made no progress and
+   * ends it, as does `MAX_SETTLE_ROUNDS`. The result's `requests` are the
+   * ones left unresolved (empty when it settled).
+   */
+  private async settle<T extends { requests: Request[] }>(
+    step: () => Promise<T>,
+    onRound?: (result: T, last: boolean) => void,
+  ): Promise<T> {
+    const fetched = new Set<string>();
+    let result = await step();
+    for (let round = 1; ; round++) {
+      const fresh = result.requests.filter((request) => !fetched.has(requestId(request)));
+      const last = fresh.length === 0 || round >= MAX_SETTLE_ROUNDS;
+      onRound?.(result, last);
+      if (last) return result;
+      for (const request of fresh) fetched.add(requestId(request));
+      await Promise.all(fresh.map((request) => this.fetch(request)));
+      result = await step();
     }
-    return output;
   }
 
   private fetch(request: Request): Promise<void> {
-    const id =
-      request.type === "package"
-        ? `p:${request.spec}`
-        : request.type === "font"
-          ? `f:${request.family}`
-          : `r:${request.kind}:${request.key}`;
+    const id = requestId(request);
     let pending = this.inFlight.get(id);
     if (!pending) {
       pending = this.resolve(request).finally(() => this.inFlight.delete(id));
@@ -767,6 +789,11 @@ export class MycelEngine {
     }
     await this.core.resolveResource(request.kind, request.key, response);
   }
+}
+
+/** Throw when a settle loop for `what` ended with `requests` left unresolved. */
+function unresolvedError(what: string, requests: Request[]): void {
+  if (requests.length) throw new Error(`${what}: couldn't load ${requests.map(describeRequest).join(", ")}`);
 }
 
 /** The parts of the Cache API that `cachedPackages` uses (the browser's `caches`). */
