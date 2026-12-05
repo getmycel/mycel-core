@@ -447,3 +447,26 @@ fn editor_regions_should_keep_a_box_around_more_than_the_block_s_call() {
     assert_eq!(found.rects[0].len(), 1);
     assert_eq!(found.pages, []);
 }
+
+#[test]
+fn regions_should_find_the_columns_under_a_centred_title_that_crosses_the_gutter() {
+    // A two-column paper whose title spans both columns: its last line is
+    // short and centred, so it crosses the gap between the columns.
+    let doc = "#set page(columns: 2)\n#place(top + center, float: true, scope: \"parent\", text(14pt)[A Long Title That Wraps Over Two Lines\\ Short])\n#lorem(60)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(120)";
+    let engine = engine_with_doc(doc);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 30pt, height: 10pt)")], 0.0));
+
+    assert!(rect.width < 80.0 && !rect.whole, "{rect:?}");
+}
+
+#[test]
+fn regions_should_find_a_short_second_column() {
+    // The last page of a paper: a full left column, three lines on the right.
+    let doc = "#set page(columns: 2)\n#lorem(40)\n#colbreak()\n#rect(width: 30pt, height: 10pt)\n\nOne line.\n\nAnother one.\n\nThe last.";
+    let engine = engine_with_doc(doc);
+
+    let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 30pt, height: 10pt)")], 0.0));
+
+    assert!(rect.width < 80.0 && !rect.whole, "{rect:?}");
+}

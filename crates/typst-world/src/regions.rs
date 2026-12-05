@@ -288,6 +288,11 @@ const MIN_COLUMN: f64 = 0.2;
 /// horizontal extents leave gaps of at least [`GUTTER`], each covered stretch
 /// with [`COLUMN_RUNS`] runs or more is a column. Empty when the page has one
 /// column (or too little text to tell).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "positions in whole points, clamped to the drawn area"
+)]
 fn text_columns(drawn: &[Drawn], area: Option<Bounds>) -> Vec<(Abs, Abs)> {
     let Some(area) = area else { return Vec::new() };
     let full = (area.max.x - area.min.x).to_pt();
@@ -300,23 +305,47 @@ fn text_columns(drawn: &[Drawn], area: Option<Bounds>) -> Vec<(Abs, Abs)> {
     if runs.len() < COLUMN_RUNS * 2 || narrow.len() * 2 < runs.len() {
         return Vec::new();
     }
-    let mut sorted = narrow;
-    sorted.sort_by_key(|run| run.0);
-    let mut stretches: Vec<(Abs, Abs, usize)> = Vec::new();
-    for (start, end) in sorted {
-        match stretches.last_mut() {
-            Some(last) if start.to_pt() < last.1.to_pt() + GUTTER => {
-                last.1 = last.1.max(end);
-                last.2 += 1;
-            }
-            _ => stretches.push((start, end, 1)),
+    // How many runs cover each point across the area. A gutter may still be
+    // crossed by a few runs: a short centred title line, a wide figure's
+    // caption. Those would otherwise join the columns into one.
+    let crossing = (narrow.len() / 20).max(2);
+    let points = |x: Abs| ((x - area.min.x).to_pt().max(0.0) as usize).min(full as usize);
+    let mut cover = vec![0_usize; full as usize + 1];
+    for (start, end) in &narrow {
+        for count in &mut cover[points(*start)..=points(*end)] {
+            *count += 1;
         }
     }
-    // A column is a fifth of the area or more, so a table's cells aren't columns.
+    // Stretches covered by more than `crossing` runs, joined across gaps
+    // narrower than a gutter.
+    let slack = GUTTER as usize;
+    let mut stretches: Vec<(usize, usize)> = Vec::new();
+    for (x, _) in cover.iter().enumerate().filter(|(_, count)| **count > crossing) {
+        match stretches.last_mut() {
+            Some(last) if x - last.1 <= slack => last.1 = x,
+            _ => stretches.push((x, x)),
+        }
+    }
+    // A column holds the runs that start in its stretch and end before the
+    // next one starts (a line crossing a gutter belongs to neither); its
+    // extent is theirs. A column is a fifth of the area or more, so a
+    // table's cells aren't columns.
     let columns: Vec<(Abs, Abs)> = stretches
-        .into_iter()
-        .filter(|s| s.2 >= COLUMN_RUNS && (s.1 - s.0).to_pt() >= full * MIN_COLUMN)
-        .map(|s| (s.0, s.1))
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(from, to))| {
+            let next = stretches.get(i + 1).map_or(usize::MAX, |s| s.0);
+            let inside: Vec<&(Abs, Abs)> = narrow
+                .iter()
+                .filter(|(start, end)| {
+                    let (start, end) = (points(*start), points(*end));
+                    start + slack >= from && start <= to + slack && end < next
+                })
+                .collect();
+            let start = inside.iter().map(|run| run.0).min()?;
+            let end = inside.iter().map(|run| run.1).max()?;
+            (inside.len() >= COLUMN_RUNS && (end - start).to_pt() >= full * MIN_COLUMN).then_some((start, end))
+        })
         .collect();
     if columns.len() < 2 { Vec::new() } else { columns }
 }
