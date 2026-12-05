@@ -45,6 +45,37 @@ fn regions_should_place_a_later_block_below_an_earlier_one() {
 }
 
 #[test]
+fn regions_should_keep_the_pad_off_the_lines_above_and_below() {
+    let doc = "#set par(spacing: 1pt)\nAbove it.\n\n#rect(width: 50pt, height: 20pt)\n\nBelow it.";
+    let engine = engine_with_doc(doc);
+    let ranges = [range_of(doc, "Above it."), range_of(doc, "#rect(width: 50pt, height: 20pt)"), range_of(doc, "Below it.")];
+
+    let tight = engine.regions("/doc.typ", &ranges, 0.0);
+    let padded = engine.regions("/doc.typ", &ranges, 3.0);
+
+    let (above, rect, below) = (tight[0][0], padded[1][0], tight[2][0]);
+    assert!(rect.y >= above.y + above.height, "{above:?} {rect:?}");
+    assert!(rect.y + rect.height <= below.y, "{rect:?} {below:?}");
+    assert!(rect.height > tight[1][0].height, "some pad is kept: {rect:?}");
+}
+
+#[test]
+fn regions_should_crop_a_block_that_flows_into_the_next_column_once_per_column() {
+    let doc = "#set page(columns: 2)\n#rect(width: 40pt, height: 120pt)\n\n#lorem(45)\n\n#rect(width: 40pt, height: 20pt)";
+    let engine = engine_with_doc(doc);
+
+    let rects = engine.regions("/doc.typ", &[range_of(doc, "#lorem(45)"), range_of(doc, "#rect(width: 40pt, height: 20pt)")], 0.0);
+
+    let pieces: Vec<&PageRect> = rects[0].iter().filter(|r| r.page == 0).collect();
+    assert_eq!(pieces.len(), 2, "{rects:?}");
+    assert!(pieces.iter().all(|r| r.column && r.width < 90.0), "{pieces:?}");
+    assert!(pieces[0].x < pieces[1].x, "left column first: {pieces:?}");
+    assert!(pieces[0].y > 120.0, "below the shape above: {pieces:?}");
+    let after = rects[1][0];
+    assert!(after.y >= pieces[1].y + pieces[1].height, "the shape after isn't in it: {pieces:?} {after:?}");
+}
+
+#[test]
 fn regions_should_cover_a_shape_drawn_by_a_call() {
     let doc = "Intro.\n\n#rect(width: 50pt, height: 30pt)\n\nOutro.";
     let engine = engine_with_doc(doc);
@@ -255,7 +286,7 @@ fn regions_should_give_a_package_call_s_output_to_the_call_not_its_import_line()
 
 #[test]
 fn regions_should_crop_a_block_to_its_own_column_on_a_two_column_page() {
-    let doc = "#set page(columns: 2)\n#lorem(60)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(120)";
+    let doc = "#set page(columns: 2)\n#lorem(45)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(120)";
     let engine = engine_with_doc(doc);
 
     let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 30pt, height: 10pt)")], 0.0));
@@ -452,7 +483,7 @@ fn editor_regions_should_keep_a_box_around_more_than_the_block_s_call() {
 fn regions_should_find_the_columns_under_a_centred_title_that_crosses_the_gutter() {
     // A two-column paper whose title spans both columns: its last line is
     // short and centred, so it crosses the gap between the columns.
-    let doc = "#set page(columns: 2)\n#place(top + center, float: true, scope: \"parent\", text(14pt)[A Long Title That Wraps Over Two Lines\\ Short])\n#lorem(60)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(120)";
+    let doc = "#set page(columns: 2)\n#place(top + center, float: true, scope: \"parent\", text(14pt)[A Long Title That Wraps Over Two Lines\\ Short])\n#lorem(45)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(120)";
     let engine = engine_with_doc(doc);
 
     let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 30pt, height: 10pt)")], 0.0));
@@ -469,4 +500,82 @@ fn regions_should_find_a_short_second_column() {
     let rect = single(&engine.regions("/doc.typ", &[range_of(doc, "#rect(width: 30pt, height: 10pt)")], 0.0));
 
     assert!(rect.width < 80.0 && !rect.whole, "{rect:?}");
+}
+
+/// A two-column template whose title spans both columns, as charged-ieee's.
+const TWO_COLUMN_LIB: &[u8] = b"#let conf(title: none, body) = {\n  set page(columns: 2)\n  place(top + center, float: true, scope: \"parent\", text(14pt, title))\n  body\n}\n#let boxed(body) = columns(2, body)";
+
+fn engine_with_lib(doc: &str) -> Engine {
+    let mut engine = Engine::new();
+    engine.world.set_file("/lib.typ", TWO_COLUMN_LIB.to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    let output = engine.compile();
+    assert!(output.ok, "{:?}", output.diagnostics);
+    engine
+}
+
+#[test]
+fn editor_regions_should_give_the_text_area_to_lay_the_document_out_wider() {
+    let doc = "#set par(justify: true)\n#lorem(60)";
+    let mut engine = engine_with_doc(doc);
+    let block = range_of(doc, "#lorem(60)");
+    let found = engine.editor_regions("/doc.typ", &[block], 0.0);
+    let area = found.text_area.expect("a text area");
+    assert!((area.page_width - 200.0).abs() < 0.01, "{area:?}");
+    assert!((area.left - 20.0).abs() < 2.0 && (area.right - 20.0).abs() < 2.0, "ink may overhang a little: {area:?}");
+    let before = single(&found.rects);
+
+    let override_ = format!(
+        "#set page(width: {}pt, margin: (left: {}pt, right: {}pt))\n",
+        area.left + 300.0 + area.right,
+        area.left,
+        area.right
+    );
+    let laid_out = format!("{override_}{doc}");
+    let shifted = (block.0 + override_.len(), block.1 + override_.len());
+    let main = format!("{PAGE}#include \"/layout.typ\"\n");
+    let wide = single(&engine.layout_regions(&main, "/layout.typ", &laid_out, &[shifted], 0.0).rects);
+
+    assert!((wide.width - 300.0).abs() < 1.5, "{wide:?}");
+    assert!((wide.y - before.y).abs() < 0.5, "the top margin stays: {before:?} {wide:?}");
+    assert!(wide.height < before.height, "fewer, longer lines: {before:?} {wide:?}");
+}
+
+#[test]
+fn layout_regions_should_give_a_column_block_the_text_width_in_one_column() {
+    let header = "#import \"/lib.typ\": conf\n#show: conf.with(title: [A Title])\n";
+    let body = "#lorem(40)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(80)";
+    let doc = format!("{header}{body}");
+    let mut engine = engine_with_lib(&doc);
+    let block = range_of(&doc, "#rect(width: 30pt, height: 10pt)");
+    let before = single(&engine.regions("/doc.typ", &[block], 0.0));
+    assert!(before.column && before.width < 80.0, "{before:?}");
+
+    let override_ = "#set page(columns: 1)\n";
+    let laid_out = format!("{header}{override_}{body}");
+    let shifted = (block.0 + override_.len(), block.1 + override_.len());
+    let main = format!("{PAGE}#include \"/layout.typ\"\n");
+    let regions = engine.layout_regions(&main, "/layout.typ", &laid_out, &[shifted], 0.0);
+
+    let after = single(&regions.rects);
+    assert!(!after.column && after.width > 120.0, "{after:?}");
+    assert!(regions.pages.iter().any(|page| page.page == after.page), "the page to crop from is there");
+    // The last full compile is left alone.
+    assert_eq!(single(&engine.regions("/doc.typ", &[block], 0.0)), before);
+}
+
+#[test]
+fn layout_regions_should_give_nothing_when_the_template_puts_the_body_in_a_container() {
+    let header = "#import \"/lib.typ\": boxed\n#show: boxed\n";
+    let body = "#lorem(40)\n\n#rect(width: 30pt, height: 10pt)\n\n#lorem(80)";
+    let mut engine = engine_with_lib(&format!("{header}{body}"));
+
+    let override_ = "#set page(columns: 1)\n";
+    let laid_out = format!("{header}{override_}{body}");
+    let block = range_of(&laid_out, "#rect(width: 30pt, height: 10pt)");
+    let main = format!("{PAGE}#include \"/layout.typ\"\n");
+    let regions = engine.layout_regions(&main, "/layout.typ", &laid_out, &[block], 0.0);
+
+    assert!(regions.rects.iter().all(Vec::is_empty), "{:?}", regions.rects);
 }

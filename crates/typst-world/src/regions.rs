@@ -33,6 +33,10 @@ pub struct PageRect {
     /// on it (a template's cover or title page), so the rectangle is the page.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// The page has several text columns and the rectangle is the block's
+    /// own column, narrower than the page's text (see [`text_columns`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub column: bool,
 }
 
 /// [`crate::Engine::editor_regions`]: where blocks are, and the page images
@@ -44,6 +48,24 @@ pub struct EditorRegions {
     /// Pages whose crops should come from another image: the page without
     /// the boxes the cropped blocks sit in. Other pages: the preview's image.
     pub pages: Vec<PlainPage>,
+    /// Where the document's text sits across its pages; `None` when nothing
+    /// is drawn.
+    #[serde(default, rename = "textArea", skip_serializing_if = "Option::is_none")]
+    pub text_area: Option<TextArea>,
+}
+
+/// The widest drawn area of a document's pages (its text area, roughly),
+/// in points: enough to lay the document out again with another text width
+/// and the same margins.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextArea {
+    /// The width of the page it is on.
+    pub page_width: f64,
+    /// From the page's left edge to the area.
+    pub left: f64,
+    /// From the area to the page's right edge.
+    pub right: f64,
 }
 
 /// A page's SVG for the editor's crops (see [`EditorRegions::pages`]).
@@ -352,14 +374,32 @@ fn text_columns(drawn: &[Drawn], area: Option<Bounds>) -> Vec<(Abs, Abs)> {
 
 /// The horizontal extent a block's crop should have on `page`: its own text
 /// column when the page has several and the block sits inside one, else the
-/// page's whole drawn area.
-fn crop_extent(page: &PageItems, block: Bounds) -> Option<(Abs, Abs)> {
+/// page's whole drawn area; and whether it is a column.
+fn crop_extent(page: &PageItems, block: Bounds) -> Option<(Abs, Abs, bool)> {
     let area = page.column?;
     let own = page.columns.iter().find(|(start, end)| {
         let slack = Abs::pt(GUTTER);
         block.min.x >= *start - slack && block.max.x <= *end + slack
     });
-    Some(own.copied().unwrap_or((area.min.x, area.max.x)))
+    Some(own.map_or((area.min.x, area.max.x, false), |&(start, end)| (start, end, true)))
+}
+
+/// The bounds of a block's `own` items in each text column of `page`, left
+/// to right, when they sit in more than one; `None` when the page has one
+/// column, the block one, or an item spans columns (a wide figure).
+fn column_pieces(page: &PageItems, own: &[Bounds]) -> Option<Vec<Bounds>> {
+    if page.columns.is_empty() {
+        return None;
+    }
+    let slack = Abs::pt(GUTTER);
+    let mut pieces: Vec<Option<Bounds>> = vec![None; page.columns.len()];
+    for item in own {
+        let column = page.columns.iter().position(|(start, end)| item.min.x >= *start - slack && item.max.x <= *end + slack)?;
+        let piece = &mut pieces[column];
+        *piece = Some(piece.map_or(*item, |b| b.union(*item)));
+    }
+    let pieces: Vec<Bounds> = pieces.into_iter().flatten().collect();
+    (pieces.len() > 1).then_some(pieces)
 }
 
 /// Vertical distance (points) within which items drawn by other files still
@@ -395,15 +435,19 @@ pub(crate) fn regions(
 /// [`regions`], plus the pages whose editor image should leave out the
 /// boxes that cropped blocks sit in (see [`backdrops`]): each such page with
 /// those shapes taken out. The preview keeps the real pages.
-pub(crate) fn editor_regions(
-    pages: &[typst_layout::Page],
-    source: &Source,
-    ranges: &[(usize, usize)],
-    pad: f64,
-) -> (Vec<Vec<PageRect>>, Vec<(usize, typst_layout::Page)>) {
+pub(crate) fn editor_regions(pages: &[typst_layout::Page], source: &Source, ranges: &[(usize, usize)], pad: f64) -> Found {
     let index = SpanIndex::new(source);
     let items = page_items(pages, &index);
     let rects = rects_of(&items, source, ranges, pad);
+    let text_area = items
+        .iter()
+        .filter_map(|page| page.column.map(|area| (page, area)))
+        .max_by(|(_, a), (_, b)| (a.max.x - a.min.x).to_pt().total_cmp(&(b.max.x - b.min.x).to_pt()))
+        .map(|(page, area)| TextArea {
+            page_width: page.width.to_pt(),
+            left: area.min.x.to_pt(),
+            right: (page.width - area.max.x).to_pt(),
+        });
     let mut plain = Vec::new();
     for (number, page) in pages.iter().enumerate() {
         let crops: Vec<(usize, usize)> = rects
@@ -423,7 +467,15 @@ pub(crate) fn editor_regions(
         strip_shapes(&mut page.frame, &drop, &mut 0);
         plain.push((number, page));
     }
-    (rects, plain)
+    Found { rects, plain, text_area }
+}
+
+/// What [`editor_regions`] found, before the plain pages become SVG.
+pub(crate) struct Found {
+    pub(crate) rects: Vec<Vec<PageRect>>,
+    /// Pages with the boxes around cropped blocks taken out, by index.
+    pub(crate) plain: Vec<(usize, typst_layout::Page)>,
+    pub(crate) text_area: Option<TextArea>,
 }
 
 /// The drawn items of each page (see [`collect`]) and its text columns.
@@ -568,14 +620,34 @@ fn enclosing_top_level(source: &Source, start: usize, end: usize) -> Option<Rang
         .find(|range| range.start <= start && range.end >= end && *range != (start..end))
 }
 
+/// The lowest bottom edge of what is drawn wholly above `block`, and the
+/// highest top edge of what is drawn wholly below it, among items that
+/// overlap `left..right` horizontally.
+fn neighbours(page: &PageItems, block: Bounds, left: Abs, right: Abs) -> (Option<Abs>, Option<Abs>) {
+    let beside = page.drawn.iter().map(|d| d.bounds).filter(|b| b.max.x > left && b.min.x < right);
+    beside.fold((None, None), |(above, below): (Option<Abs>, Option<Abs>), b| {
+        if b.max.y <= block.min.y {
+            (Some(above.map_or(b.max.y, |y| y.max(b.max.y))), below)
+        } else if b.min.y >= block.max.y {
+            (above, Some(below.map_or(b.min.y, |y| y.min(b.min.y))))
+        } else {
+            (above, below)
+        }
+    })
+}
+
 /// The rectangles of [`regions`], from the pages' drawn items.
 fn rects_of(pages: &[PageItems], source: &Source, ranges: &[(usize, usize)], pad: f64) -> Vec<Vec<PageRect>> {
     let setup = setup_end(source);
     let rect = |index: usize, block: Bounds| -> Option<PageRect> {
         let page = &pages[index];
-        let (left, right) = crop_extent(page, block)?;
-        let top = (block.min.y.to_pt() - pad).max(0.0);
-        let bottom = (block.max.y.to_pt() + pad).min(page.height.to_pt());
+        let (left, right, column) = crop_extent(page, block)?;
+        let (above, below) = neighbours(page, block, left, right);
+        // The pad goes at most halfway to the output above and below, so
+        // tight paragraph spacing doesn't show slivers of the next lines.
+        let top = (block.min.y.to_pt() - pad).max(above.map_or(0.0, |y| y.to_pt().midpoint(block.min.y.to_pt())));
+        let bottom = (block.max.y.to_pt() + pad)
+            .min(below.map_or(page.height.to_pt(), |y| y.to_pt().midpoint(block.max.y.to_pt())));
         Some(PageRect {
             page: index,
             x: left.to_pt(),
@@ -583,6 +655,7 @@ fn rects_of(pages: &[PageItems], source: &Source, ranges: &[(usize, usize)], pad
             width: (right - left).max(Abs::zero()).to_pt(),
             height: (bottom - top).max(0.0),
             whole: false,
+            column,
         })
     };
     let whole = |index: usize| PageRect {
@@ -592,6 +665,7 @@ fn rects_of(pages: &[PageItems], source: &Source, ranges: &[(usize, usize)], pad
         width: pages[index].width.to_pt(),
         height: pages[index].height.to_pt(),
         whole: true,
+        column: false,
     };
     // A requested range that draws nothing of its own (an `#import` line)
     // shouldn't claim the next call's output: of several in a row, the last
@@ -611,9 +685,19 @@ fn rects_of(pages: &[PageItems], source: &Source, ranges: &[(usize, usize)], pad
             let mut rects: Vec<PageRect> = pages
                 .iter()
                 .enumerate()
-                .filter_map(|(index, page)| {
-                    let own = page.drawn.iter().filter(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end));
-                    own.map(|d| d.bounds).reduce(Bounds::union).and_then(|block| rect(index, block))
+                .flat_map(|(index, page)| {
+                    let own: Vec<Bounds> = page
+                        .drawn
+                        .iter()
+                        .filter(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end))
+                        .map(|d| d.bounds)
+                        .collect();
+                    // A block that flows from one column into the next gets a
+                    // crop per column, in reading order: the union of its
+                    // pieces would take in whatever is beside them.
+                    let pieces = column_pieces(page, &own)
+                        .unwrap_or_else(|| own.iter().copied().reduce(Bounds::union).into_iter().collect());
+                    pieces.into_iter().filter_map(move |block| rect(index, block))
                 })
                 .collect();
             // A later silent range with no drawn block in between takes the output instead.

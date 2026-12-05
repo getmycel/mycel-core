@@ -261,6 +261,8 @@ export interface PageRect {
   height: number;
   /** The block filled this whole page (a template's cover or title page). */
   whole?: boolean;
+  /** The page has several text columns and this is the block's own column. */
+  column?: boolean;
 }
 
 /** `MycelEngine.editorRegions`: where blocks are, and pages to crop them from. */
@@ -269,6 +271,17 @@ export interface EditorRegions {
   rects: PageRect[][];
   /** Pages to crop from instead of the preview's, without the boxes around cropped blocks. */
   pages: { page: number; svg: string }[];
+  /** The widest drawn area of the pages (the text area, roughly); absent when nothing is drawn. */
+  textArea?: TextArea;
+}
+
+/** Where a document's text sits on its widest page, in points (`EditorRegions.textArea`). */
+export interface TextArea {
+  pageWidth: number;
+  /** From the page's left edge to the text. */
+  left: number;
+  /** From the text to the page's right edge. */
+  right: number;
 }
 
 /** A page of a block rendered on its own (`MycelEngine.renderSnippet`). */
@@ -492,6 +505,7 @@ export interface EngineCore {
   /** `regions` for the editor's crops, with the pages to crop from where the preview's won't do. */
   editorRegions(path: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<EditorRegions>;
   renderSnippet(main: string, path: string, source: string, start: number, end: number, pad: number): Promise<SnippetPage[]>;
+  layoutRegions(main: string, path: string, source: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<EditorRegions>;
   usedPackages(): Promise<string[]>;
   packagePaths(spec: string): Promise<string[]>;
   packageFile(spec: string, path: string): Promise<Uint8Array | undefined>;
@@ -549,6 +563,8 @@ export function wasmCore(): EngineCore {
     editorRegions: async (path, ranges, pad) => JSON.parse(inner.editorRegions(path, JSON.stringify(ranges), pad)),
     renderSnippet: async (main, path, source, start, end, pad) =>
       JSON.parse(inner.renderSnippet(main, path, source, start, end, pad)),
+    layoutRegions: async (main, path, source, ranges, pad) =>
+      JSON.parse(inner.layoutRegions(main, path, source, JSON.stringify(ranges), pad)),
     usedPackages: async () => JSON.parse(inner.usedPackages()),
     packagePaths: async (spec) => JSON.parse(inner.packagePaths(spec)),
     packageFile: async (spec, path) => inner.packageFile(spec, path),
@@ -656,6 +672,24 @@ export class MycelEngine {
    */
   renderSnippet(main: string, path: string, source: string, start: number, end: number, pad = 0): Promise<SnippetPage[]> {
     return this.core.renderSnippet(main, path, source, start, end, pad);
+  }
+
+  /**
+   * Lay the whole document out once more: `main` includes `path`, which
+   * holds `source` (the document with a change, such as one column after
+   * the template header), and each of `ranges` (into `source`) comes back
+   * as `editorRegions` would give it in that layout, with every page a
+   * rectangle is on in `pages`. Numbering matches the real layout. The last
+   * full compile is left as it was. Empty rectangles when it doesn't compile.
+   */
+  layoutRegions(
+    main: string,
+    path: string,
+    source: string,
+    ranges: readonly (readonly [number, number])[],
+    pad = 0,
+  ): Promise<EditorRegions> {
+    return ranges.length ? this.core.layoutRegions(main, path, source, ranges, pad) : Promise.resolve({ rects: [], pages: [] });
   }
 
   /**

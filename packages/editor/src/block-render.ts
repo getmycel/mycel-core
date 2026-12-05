@@ -87,6 +87,13 @@ export function cropsKey(crops: readonly RenderCrop[] | undefined): string {
 }
 
 /**
+ * CSS pixels per point at which a crop's text is the editor's size (10 pt
+ * body text at 16 px): crops are shown at most this large, and the host lays
+ * rendered blocks out for an editor column this many pixels per point wide.
+ */
+export const RENDER_PT = 1.6;
+
+/**
  * The element showing `crops`, stacked (a block across pages has one per
  * page). Each crop keeps its aspect ratio and fills the available width, up
  * to `--render-pt` CSS pixels per point, so a narrow column isn't blown up
@@ -105,7 +112,7 @@ export function renderElement(crops: readonly RenderCrop[]): HTMLElement {
     frame.className = "block-render-crop";
     if (crop.opaque) frame.dataset.opaque = "";
     frame.style.aspectRatio = `${crop.width} / ${crop.height}`;
-    if (!pages) frame.style.maxInlineSize = `min(100%, calc(${crop.width} * var(--render-pt, 1.6px)))`;
+    if (!pages) frame.style.maxInlineSize = `min(100%, calc(${crop.width} * var(--render-pt, ${RENDER_PT}px)))`;
     const image = document.createElement("img");
     image.src = crop.url;
     image.alt = "";

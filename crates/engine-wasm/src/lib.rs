@@ -194,6 +194,17 @@ impl WasmEngine {
             .unwrap_or_else(|_| "[]".to_owned())
     }
 
+    /// The document laid out once more from `source` (see
+    /// `Engine::layout_regions`): a JSON `{ rects, pages }` like
+    /// `editorRegions`, with every page a rectangle is on. `ranges` is a
+    /// JSON `[[start, end], …]` into `source`.
+    #[wasm_bindgen(js_name = layoutRegions)]
+    pub fn layout_regions(&mut self, main: &str, path: &str, source: &str, ranges: &str, pad: f64) -> String {
+        let ranges: Vec<(usize, usize)> = serde_json::from_str(ranges).unwrap_or_default();
+        serde_json::to_string(&self.engine.layout_regions(main, path, source, &ranges, pad))
+            .unwrap_or_else(|_| r#"{"rects":[],"pages":[]}"#.to_owned())
+    }
+
     /// The text each byte range of the project file `path` produced in the
     /// last successful compile: `ranges` is a JSON `[[start, end], …]`, the
     /// result a JSON array of strings, one per range.

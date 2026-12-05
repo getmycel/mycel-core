@@ -329,6 +329,50 @@ impl Engine {
             .collect()
     }
 
+    /// Lays the document out once more as `source` at the project path
+    /// `path`, included by `main` instead of the document (the caller adds a
+    /// `#set page(columns: 1)` after the template header, say), and gives
+    /// [`Engine::editor_regions`] for `ranges` (byte ranges into `source`) in
+    /// that layout. Unlike there, `pages` holds every page a rectangle is
+    /// on, since the preview has none of them.
+    ///
+    /// The whole document is laid out, so numbering (equations, figures)
+    /// matches the preview. The last full compile is left alone as with
+    /// [`Engine::render_snippet`]. Empty rectangles when it doesn't compile.
+    pub fn layout_regions(&mut self, main: &str, path: &str, source: &str, ranges: &[(usize, usize)], pad: f64) -> crate::EditorRegions {
+        let empty = || crate::EditorRegions { rects: vec![Vec::new(); ranges.len()], pages: Vec::new(), text_area: None };
+        let Ok(id) = crate::project_id(path) else { return empty() };
+        let previous_main = self.world.main_text().to_owned();
+        if self.world.set_file(path, source.as_bytes().to_vec()).is_err() {
+            return empty();
+        }
+        self.world.set_main(main);
+        let result = typst::compile::<PagedDocument>(&self.world);
+        let laid_out = typst::World::source(&self.world, id).ok();
+        self.world.take_requests();
+        self.world.take_read_files();
+        self.world.set_main(&previous_main);
+        let _ = self.world.remove_file(path);
+
+        let (Ok(document), Some(laid_out)) = (result.output, laid_out) else { return empty() };
+        let crate::regions::Found { rects, plain, text_area } = crate::regions::editor_regions(document.pages(), &laid_out, ranges, pad);
+        let mut used: Vec<usize> = rects.iter().flatten().map(|rect| rect.page).collect();
+        used.sort_unstable();
+        used.dedup();
+        let opts = typst_svg::SvgOptions::default();
+        let pages = used
+            .into_iter()
+            .filter_map(|page| {
+                let svg = match plain.iter().find(|(number, _)| *number == page) {
+                    Some((_, plain)) => typst_svg::svg(plain, &opts),
+                    None => typst_svg::svg(document.pages().get(page)?, &opts),
+                };
+                Some(crate::PlainPage { page, svg })
+            })
+            .collect();
+        crate::EditorRegions { rects, pages, text_area }
+    }
+
     /// The packages the last successful compile used (`@preview/charged-ieee:0.1.4`,
     /// `@local/thesis:1.0.0`), `@mycel/sdk` left out: what a `.mycel` file bundles.
     pub fn used_packages(&self) -> &[String] {
@@ -438,15 +482,15 @@ impl Engine {
             crate::project_id(path).ok().and_then(|id| self.document_sources.get(&id)),
         );
         let Some((document, source)) = found else {
-            return crate::EditorRegions { rects: vec![Vec::new(); ranges.len()], pages: Vec::new() };
+            return crate::EditorRegions { rects: vec![Vec::new(); ranges.len()], pages: Vec::new(), text_area: None };
         };
-        let (rects, plain) = crate::regions::editor_regions(document.pages(), source, ranges, pad);
+        let crate::regions::Found { rects, plain, text_area } = crate::regions::editor_regions(document.pages(), source, ranges, pad);
         let opts = typst_svg::SvgOptions::default();
         let pages = plain
             .into_iter()
             .map(|(page, plain)| crate::PlainPage { page, svg: typst_svg::svg(&plain, &opts) })
             .collect();
-        crate::EditorRegions { rects, pages }
+        crate::EditorRegions { rects, pages, text_area }
     }
 
     /// The text each of `ranges` (byte ranges into the project file `path`,
