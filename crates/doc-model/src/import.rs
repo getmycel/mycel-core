@@ -53,7 +53,8 @@ enum Setup {
     /// isn't a template import, a comment.
     Text(String),
     /// An import the template function can come from, and its source.
-    Import { package: String, items: Vec<String>, text: String },
+    /// `module` is the name a module import binds (no `items` then).
+    Import { package: String, items: Vec<String>, module: Option<String>, text: String },
 }
 
 /// Recognize the template header at the top: `#import "<pkg>": items`
@@ -112,7 +113,9 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
                 let text = format!("#{}{}", src(expr), if semi == 1 { ";" } else { "" });
                 let statement = if let Some(import) = expr.cast::<ast::ModuleImport>() {
                     match template_import(import) {
-                        Some((package, items)) => Setup::Import { package, items, text },
+                        Some(TemplateImport { package, items, module }) => {
+                            Setup::Import { package, items, module, text }
+                        }
                         None => Setup::Text(text),
                     }
                 } else if expr.cast::<ast::LetBinding>().is_some() || expr.cast::<ast::SetRule>().is_some() {
@@ -140,7 +143,12 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
     let (before_show, show, rest) = found?;
     let setup = &setup[..before_show];
     let at = resolve(setup, &show.name)?;
-    let Setup::Import { package, items, .. } = &setup[at] else { return None };
+    let Setup::Import { package, items, module, .. } = &setup[at] else { return None };
+    // Through a module, the template is its path inside it (`t.ieee` → `ieee`).
+    let name = match module {
+        Some(_) => show.name.split_once('.').map(|(_, rest)| rest.to_owned())?,
+        None => show.name,
+    };
     let mut preamble = Vec::new();
     let mut import_at = 0;
     for (index, statement) in setup.iter().enumerate() {
@@ -156,7 +164,8 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
     let template = Template {
         package: package.clone(),
         items: items.clone(),
-        name: show.name,
+        module: module.clone(),
+        name,
         args: show.args,
         preamble,
         import_at,
@@ -176,33 +185,50 @@ fn template_show(show: ast::ShowRule<'_>) -> Option<TemplateShow> {
         return None;
     }
     let (name, args) = match show.transform() {
-        ast::Expr::Ident(ident) => (ident.get().to_string(), Vec::new()),
         ast::Expr::FuncCall(call) => {
             let ast::Expr::FieldAccess(access) = call.callee() else { return None };
-            let ast::Expr::Ident(target) = access.target() else { return None };
             if access.field().get() != "with" {
                 return None;
             }
-            (target.get().to_string(), fn_args(call.args())?.0)
+            (ident_path(access.target())?, fn_args(call.args())?.0)
         }
-        _ => return None,
+        transform => (ident_path(transform)?, Vec::new()),
     };
     Some(TemplateShow { name, args })
 }
 
+/// `a` or `a.b.c` for an identifier or a chain of field accesses on one.
+fn ident_path(expr: ast::Expr<'_>) -> Option<String> {
+    match expr {
+        ast::Expr::Ident(ident) => Some(ident.get().to_string()),
+        ast::Expr::FieldAccess(access) => Some(format!("{}.{}", ident_path(access.target())?, access.field().get())),
+        _ => None,
+    }
+}
+
+/// An import a template can come from (see [`template_import`]).
+struct TemplateImport {
+    package: String,
+    items: Vec<String>,
+    module: Option<String>,
+}
+
 /// The package (`@preview/x:1.0.0`) or template file next to the document,
-/// and the imported names, of an import a template can come from.
-fn template_import(import: ast::ModuleImport<'_>) -> Option<(String, Vec<String>)> {
+/// and the imported names, of an import a template can come from. A module
+/// import (`#import "@x"`, `#import "@x" as t`) also has the name it binds,
+/// and items only when written with both (`as t: a`).
+fn template_import(import: ast::ModuleImport<'_>) -> Option<TemplateImport> {
     let ast::Expr::Str(package) = import.source() else { return None };
     let package = package.get().to_string();
     let is_typ = std::path::Path::new(&package).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"));
     let local_file = !package.starts_with('@') && is_typ && !package.contains("://");
-    if !(package.starts_with('@') || local_file) || import.new_name().is_some() {
+    if !(package.starts_with('@') || local_file) {
         return None;
     }
-    let items = match import.imports()? {
-        ast::Imports::Wildcard => vec!["*".to_string()],
-        ast::Imports::Items(items) => items
+    let items = match import.imports() {
+        None => Vec::new(),
+        Some(ast::Imports::Wildcard) => vec!["*".to_string()],
+        Some(ast::Imports::Items(items)) => items
             .iter()
             .map(|item| match item {
                 ast::ImportItem::Simple(path) => Some(src(path.to_untyped())),
@@ -210,17 +236,26 @@ fn template_import(import: ast::ModuleImport<'_>) -> Option<(String, Vec<String>
             })
             .collect::<Option<Vec<_>>>()?,
     };
-    Some((package, items))
+    let module = match (import.new_name(), items.is_empty()) {
+        (Some(alias), _) => Some(alias.get().to_string()),
+        (None, true) => Some(import.bare_name().ok()?.to_string()),
+        (None, false) => None,
+    };
+    Some(TemplateImport { package, items, module })
 }
 
-/// Which setup import `name` comes from: the last one naming it, else the
-/// last wildcard import. `None` when a `#let` binds it (or nothing imports it).
+/// Which setup import `name` (an identifier or a path like `t.ieee`) comes
+/// from, by its first segment: the last module import binding it or the last
+/// import naming it, else (for a plain identifier) the last wildcard import.
+/// An import with a module counts only through it. `None` when a `#let`
+/// binds it (or nothing imports it).
 fn resolve(setup: &[Setup], name: &str) -> Option<usize> {
+    let head = name.split_once('.').map_or(name, |(head, _)| head);
     let bound_by_let = setup.iter().any(|statement| match statement {
         Setup::Text(text) => typst_syntax::parse_code(text.trim_start_matches('#'))
             .children()
             .filter_map(SyntaxNode::cast::<ast::LetBinding>)
-            .any(|binding| binding.kind().bindings().iter().any(|ident| ident.get() == name)),
+            .any(|binding| binding.kind().bindings().iter().any(|ident| ident.get() == head)),
         _ => false,
     });
     if bound_by_let {
@@ -228,17 +263,26 @@ fn resolve(setup: &[Setup], name: &str) -> Option<usize> {
     }
     let imports = || {
         setup.iter().enumerate().rev().filter_map(|(index, statement)| match statement {
-            Setup::Import { items, .. } => Some((index, items)),
+            Setup::Import { items, module, .. } => Some((index, items, module)),
             _ => None,
         })
     };
-    let named = imports().find(|(_, items)| items.iter().any(|item| item == name));
-    if named.is_none() && BUILTIN_TRANSFORMS.contains(&name) {
+    // A module import is reached only through a path (`t.ieee`, not `t`).
+    let named = imports().find(|(_, items, module)| match module {
+        Some(module) => module == head && head != name,
+        None => items.iter().any(|item| item == head),
+    });
+    if named.is_none() && BUILTIN_TRANSFORMS.contains(&head) {
+        return None;
+    }
+    // A path's first segment must be bound by name: a wildcard import of one
+    // package says nothing about a module `hm` another import binds.
+    if named.is_none() && head != name {
         return None;
     }
     named
-        .or_else(|| imports().find(|(_, items)| items.iter().any(|item| item == "*")))
-        .map(|(index, _)| index)
+        .or_else(|| imports().find(|(_, items, module)| module.is_none() && items.iter().any(|item| item == "*")))
+        .map(|(index, ..)| index)
 }
 
 /// Standard-library functions a `#show:` rule applies directly, which a

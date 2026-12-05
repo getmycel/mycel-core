@@ -115,9 +115,17 @@ pub struct Template {
     /// Package spec, e.g. `@preview/charged-ieee:0.1.4`, or a template file
     /// next to the document, e.g. `template.typ`.
     pub package: String,
-    /// Imported names; `["*"]` for a wildcard import.
+    /// Imported names; `["*"]` for a wildcard import. Empty for a module
+    /// import (see `module`).
     pub items: Vec<String>,
-    /// The template function, e.g. `ieee`.
+    /// For a module import (`#import "@x"` or `#import "@x" as t`), the
+    /// name it binds, which the show rule and calls go through (`t.ieee`).
+    /// The import is written with `as` only when this isn't the name a bare
+    /// import binds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// The template function, e.g. `ieee`; for a module import, its path
+    /// inside the module (`ieee`, or `styles.ieee`).
     pub name: String,
     /// Arguments of `.with(...)`.
     #[serde(default)]

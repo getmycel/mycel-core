@@ -62,8 +62,14 @@ export interface PackageFunction {
 /** The document's template header (`template` doc attribute). */
 export interface TemplateAttr {
   package: string;
-  /** Imported names; `["*"]` imports everything. */
+  /** Imported names; `["*"]` imports everything. Empty for a module import. */
   items: string[];
+  /**
+   * For a module import (`#import "@x"` or `#import "@x" as t`), the name it
+   * binds; the template and its functions are reached through it (`t.ieee`).
+   */
+  module?: string;
+  /** The template function; for a module import, its path inside the module. */
   name: string;
   args: { name?: string | null; value: string }[];
   /**
@@ -80,6 +86,8 @@ export interface TemplateAttr {
  * imported already (by name or by a `*` import).
  */
 export function templateWithImport(template: TemplateAttr, name: string): TemplateAttr | undefined {
+  // A module import reaches every function already (`t.name`).
+  if (template.module) return undefined;
   if (template.items.includes("*") || template.items.includes(name)) return undefined;
   // No items means the header imports just the template function.
   const items = template.items.length ? template.items : [template.name];
@@ -87,16 +95,23 @@ export function templateWithImport(template: TemplateAttr, name: string): Templa
   return { ...template, items: [...items, name] };
 }
 
+/** What a `#show:` rule or a call names to reach the template function: `ieee`, or `t.ieee` through a module. */
+export function templateCallee(template: Pick<TemplateAttr, "module" | "name">, name = template.name): string {
+  return template.module ? `${template.module}.${name}` : name;
+}
+
 /**
  * A slash item inserting a call to a template function, e.g. `#theorem[...]`.
  * It also adds the function to the template's import list, so the call
- * compiles. Functions taking positional arguments get a content body.
+ * compiles; through a module import (`module`), the call is `module.fn`
+ * instead. Functions taking positional arguments get a content body.
  */
-export function templateFunctionItem(fn: PackageFunction): SlashItem {
+export function templateFunctionItem(fn: PackageFunction, module?: string): SlashItem {
   const hasBody = fn.params.some((p) => p.kind !== "named");
+  const callee = templateCallee({ module, name: fn.name });
   const summary = fn.docs?.split("\n")[0] ?? "";
   return {
-    ...functionItem(fn.name, hasBody),
+    ...functionItem(callee, hasBody),
     hint: "template",
     keywords: `function template ${summary.slice(0, 80)}`,
     run: (e) =>
@@ -111,7 +126,7 @@ export function templateFunctionItem(fn: PackageFunction): SlashItem {
         })
         .insertContent({
           type: "functionBlock",
-          attrs: { name: fn.name, hasBody },
+          attrs: { name: callee, hasBody },
           content: hasBody ? [{ type: "paragraph" }] : [],
         })
         .run(),

@@ -1,6 +1,6 @@
 /** Slash menu filtering (the plugin itself is covered by the web smoke test). */
 import { describe, expect, test } from "bun:test";
-import { SLASH_ITEMS, type TemplateAttr, filterSlashItems, pluginCallSource, pluginCommandItem, templateFunctionItem, templateWithImport } from "../src/slash";
+import { SLASH_ITEMS, type TemplateAttr, filterSlashItems, pluginCallSource, pluginCommandItem, templateCallee, templateFunctionItem, templateWithImport } from "../src/slash";
 
 const ids = (query: string) => filterSlashItems(query).map((item) => item.id);
 
@@ -39,6 +39,17 @@ describe("template functions", () => {
   test("should_leave_imports_alone_when_already_imported", () => {
     expect(templateWithImport(template, "conf")).toBeUndefined();
     expect(templateWithImport({ ...template, items: ["*"] }, "theorem")).toBeUndefined();
+  });
+
+  test("should_leave_a_module_import_alone", () => {
+    expect(templateWithImport({ ...template, items: [], module: "t" }, "theorem")).toBeUndefined();
+  });
+
+  test("should_call_through_the_module_when_the_template_is_imported_as_one", () => {
+    const item = templateFunctionItem({ name: "theorem", docs: null, params: [] }, "t");
+    expect([item.id, item.label]).toEqual(["fn:t.theorem", "#t.theorem"]);
+    expect(templateCallee({ module: "t", name: "ieee" })).toBe("t.ieee");
+    expect(templateCallee({ name: "ieee" })).toBe("ieee");
   });
 
   test("should_share_id_with_used_function_items_so_they_deduplicate", () => {

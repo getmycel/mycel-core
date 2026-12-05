@@ -156,20 +156,36 @@ impl Writer {
     }
 
     fn template(&mut self, t: &Template) {
-        let items = if t.items.is_empty() { t.name.clone() } else { t.items.join(", ") };
+        let package = typst_str(&t.package);
+        let (import, function) = match &t.module {
+            // Items through a module need `as` (`#import "@x" as t: a`).
+            Some(module) if !t.items.is_empty() => (
+                format!("#import {package} as {module}: {}", t.items.join(", ")),
+                format!("{module}.{}", t.name),
+            ),
+            // Bare when that binds the same name (Typst's own rule decides).
+            Some(module) if bare_import_name(&package).as_deref() == Some(module.as_str()) => {
+                (format!("#import {package}"), format!("{module}.{}", t.name))
+            }
+            Some(module) => (format!("#import {package} as {module}"), format!("{module}.{}", t.name)),
+            None => {
+                let items = if t.items.is_empty() { t.name.clone() } else { t.items.join(", ") };
+                (format!("#import {package}: {items}"), t.name.clone())
+            }
+        };
         let import_at = t.import_at.min(t.preamble.len());
         for line in &t.preamble[..import_at] {
             self.preamble_line(line);
         }
-        self.code(&format!("#import {}: {items}", typst_str(&t.package)));
+        self.code(&import);
         self.newline();
         for line in &t.preamble[import_at..] {
             self.preamble_line(line);
         }
         if t.args.is_empty() {
-            self.code(&format!("#show: {}", t.name));
+            self.code(&format!("#show: {function}"));
         } else {
-            self.code(&format!("#show: {}.with(", t.name));
+            self.code(&format!("#show: {function}.with("));
             self.indent += 2;
             for arg in &t.args {
                 self.newline();
@@ -705,6 +721,18 @@ fn format_arg(arg: &FnArg) -> String {
         Some(name) => format!("{name}: {}", arg.value),
         None => arg.value.clone(),
     }
+}
+
+/// The name `#import <source>` binds without `as` (`source` is a Typst
+/// string literal), by Typst's own rule; `None` when a bare import of it is
+/// an error.
+fn bare_import_name(source: &str) -> Option<String> {
+    use typst_syntax::ast::ModuleImport;
+    typst_syntax::parse_code(&format!("import {source}"))
+        .children()
+        .find_map(typst_syntax::SyntaxNode::cast::<ModuleImport>)
+        .and_then(|import| import.bare_name().ok())
+        .map(|name| name.to_string())
 }
 
 /// A Typst string literal.

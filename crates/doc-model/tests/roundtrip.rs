@@ -106,6 +106,7 @@ fn serializer_should_emit_template_header() {
     let template = Template {
         package: "@preview/charged-ieee:0.1.4".into(),
         items: vec!["ieee".into()],
+        module: None,
         name: "ieee".into(),
         args: vec![FnArg { name: Some("title".into()), value: "[A paper]".into() }],
         preamble: Vec::new(),
@@ -501,4 +502,84 @@ fn importer_should_not_take_a_let_bound_or_builtin_show_for_a_template() {
 fn importer_should_stop_the_header_at_the_first_content() {
     let source = "#import \"@preview/x:0.1.0\": tpl\n= Heading\n#show: tpl.with(a: 1)\n";
     assert!(template_of(&mycel_doc_model::from_typst(source)).is_none());
+}
+
+#[test]
+fn importer_should_find_a_template_behind_a_bare_module_import() {
+    let source = "#import \"@preview/charged-ieee:0.1.4\"\n#show: charged-ieee.ieee.with(\n  title: [T],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a template header");
+    assert_eq!(
+        (template.module.as_deref(), template.name.as_str(), template.items.len()),
+        (Some("charged-ieee"), "ieee", 0)
+    );
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_find_a_template_behind_an_aliased_import() {
+    let source = "#import \"@preview/charged-ieee:0.1.4\" as ieee-tpl\n#show: ieee-tpl.styles.ieee.with(\n  title: [T],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a template header");
+    assert_eq!((template.module.as_deref(), template.name.as_str()), (Some("ieee-tpl"), "styles.ieee"));
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_find_a_template_behind_an_imported_submodule() {
+    let source = "#import \"template.typ\": tpl\n#show: tpl.thesis\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a template header");
+    assert_eq!((template.module, template.name.as_str()), (None, "tpl.thesis"));
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_not_take_a_module_itself_as_the_template() {
+    let source = "#import \"template.typ\"\n#show: template\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    assert!(template_of(&d).is_none());
+}
+
+#[test]
+fn importer_should_not_take_a_path_through_a_let_binding_as_the_template() {
+    let source = "#import \"template.typ\"\n#let template = (thesis: x => x)\n#show: template.thesis\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    assert!(template_of(&d).is_none());
+}
+
+#[test]
+fn template_behind_a_module_should_render_like_the_source() {
+    // A local module with a template function, used through an alias.
+    let mut engine = mycel_world::Engine::new();
+    engine.world.set_file("/tpl.typ", b"#let conf(title: none, doc) = { set text(fill: blue); title; doc }".to_vec()).expect("file");
+    let source = "#import \"tpl.typ\" as t\n#show: t.conf.with(\n  title: [T],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    assert!(template_of(&d).is_some());
+    let once = typ(&d);
+    engine.world.set_main(source);
+    let original = engine.compile();
+    engine.world.set_main(&once);
+    let again = engine.compile();
+    assert!(original.ok && again.ok, "{:?}", again.diagnostics);
+    assert_eq!(again.pages, original.pages);
+}
+
+#[test]
+fn importer_should_read_an_aliased_import_with_items() {
+    let source = "#import \"@preview/polylux:0.4.0\": *\n#import \"@preview/clearly-hm:0.1.1\" as hm: *\n#show: hm.setup.with(\n  title: [T],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a template header");
+    assert_eq!(
+        (template.package.as_str(), template.module.as_deref(), template.name.as_str()),
+        ("@preview/clearly-hm:0.1.1", Some("hm"), "setup")
+    );
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_not_resolve_a_path_through_a_wildcard_import() {
+    let source = "#import \"@preview/polylux:0.4.0\": *\n#show: hm.setup\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    assert!(template_of(&d).is_none());
 }
