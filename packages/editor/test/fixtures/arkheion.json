@@ -12,6 +12,10 @@
           "value": "(\n    (name: \"Author 1\", email: \"user@domain.com\", affiliation: \"Company\", orcid: \"0000-0000-0000-0000\"),\n    (name: \"Author 2\", email: \"user@domain.com\", affiliation: \"Company\"),\n  )"
         },
         {
+          "comments": [
+            "// Insert your abstract after the colon, wrapped in brackets.",
+            "// Example: `abstract: [This is my abstract...]`"
+          ],
           "name": "abstract",
           "value": "lorem(55)"
         },

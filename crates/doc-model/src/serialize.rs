@@ -157,23 +157,50 @@ impl Writer {
 
     /// `#show: doc => conf(.., doc, ..)`: the body goes back where it was
     /// among the arguments, one argument per line as with `.with(..)`.
-    fn closure_show(&mut self, function: &str, args: &[FnArg], closure: &Closure) {
+    fn closure_show(&mut self, function: &str, t: &Template, closure: &Closure) {
         let param = &closure.param;
-        if args.is_empty() {
+        if t.args.is_empty() {
             self.code(&format!("#show: {param} => {function}({param})"));
             return;
         }
-        let at = closure.at.min(args.len());
-        let body = FnArg { name: None, value: param.clone() };
+        let at = closure.at.min(t.args.len());
+        let body = FnArg::positional(param.clone());
         self.code(&format!("#show: {param} => {function}("));
+        self.header_args(t.args[..at].iter().chain(std::iter::once(&body)).chain(&t.args[at..]), &t.args_end);
+    }
+
+    /// The arguments of a template call, one per line with the comments
+    /// around them, then the closing `)`. A value's continuation lines are
+    /// written as they came: indenting them would change a multi-line string
+    /// and grow with every save.
+    fn header_args<'a>(&mut self, args: impl Iterator<Item = &'a FnArg>, end: &[String]) {
         self.indent += 2;
-        for arg in args[..at].iter().chain(std::iter::once(&body)).chain(&args[at..]) {
+        for arg in args {
+            for comment in &arg.comments {
+                self.newline();
+                self.verbatim(comment);
+            }
             self.newline();
-            self.code(&format!("{},", format_arg(arg)));
+            self.verbatim(&format!("{},", format_arg(arg)));
+            if let Some(note) = &arg.note {
+                self.verbatim(note);
+            }
+        }
+        for comment in end {
+            self.newline();
+            self.verbatim(comment);
         }
         self.indent -= 2;
         self.newline();
         self.code(")");
+    }
+
+    /// Code copied from the source: continuation lines keep their own
+    /// indentation.
+    fn verbatim(&mut self, s: &str) {
+        self.out.push_str(s);
+        self.after = After::Code;
+        self.line_start = false;
     }
 
     fn template(&mut self, t: &Template) {
@@ -200,23 +227,29 @@ impl Writer {
         }
         self.code(&import);
         self.newline();
-        for line in &t.preamble[import_at..] {
+        let class_at = t.class.as_ref().map_or(t.preamble.len(), |class| class.at.clamp(import_at, t.preamble.len()));
+        for line in &t.preamble[import_at..class_at] {
             self.preamble_line(line);
         }
-        if let Some(closure) = &t.closure {
-            self.closure_show(&function, &t.args, closure);
+        if let Some(class) = &t.class {
+            self.verbatim(&format!("#let {} = {function}(", class.pattern));
+            if t.args.is_empty() && t.args_end.is_empty() {
+                self.code(")");
+            } else {
+                self.header_args(t.args.iter(), &t.args_end);
+            }
+            self.newline();
+            for line in &t.preamble[class_at..] {
+                self.preamble_line(line);
+            }
+            self.verbatim(&format!("#show: {}", class.show));
+        } else if let Some(closure) = &t.closure {
+            self.closure_show(&function, t, closure);
         } else if t.args.is_empty() {
             self.code(&format!("#show: {function}"));
         } else {
             self.code(&format!("#show: {function}.with("));
-            self.indent += 2;
-            for arg in &t.args {
-                self.newline();
-                self.code(&format!("{},", format_arg(arg)));
-            }
-            self.indent -= 2;
-            self.newline();
-            self.code(")");
+            self.header_args(t.args.iter(), &t.args_end);
         }
         self.out.push('\n');
         self.after = After::Markup;

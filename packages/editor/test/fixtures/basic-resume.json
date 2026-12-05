@@ -8,6 +8,11 @@
           "value": "name"
         },
         {
+          "comments": [
+            "// All the lines below are optional.",
+            "// For example, if you want to to hide your phone number:",
+            "// feel free to comment those lines out and they will not show."
+          ],
           "name": "location",
           "value": "location"
         },

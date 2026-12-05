@@ -145,6 +145,30 @@ pub struct Template {
     /// `#show: conf.with(..)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closure: Option<Closure>,
+    /// Comment lines after the last argument, before the closing `)`.
+    #[serde(default, rename = "argsEnd", skip_serializing_if = "Vec::is_empty")]
+    pub args_end: Vec<String>,
+    /// For a template function that returns the show rule and page
+    /// functions (`#let (doc, cover, ..) = documentclass(..)` then
+    /// `#show: doc`): the `#let`'s pattern and the show rule. `args` are the
+    /// call's arguments then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<Class>,
+}
+
+/// The `#let (doc, cover, ..) = documentclass(..)` and `#show: doc` of a
+/// template whose function returns functions (the `modern-*-thesis` family).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Class {
+    /// The destructuring pattern, verbatim with its comments:
+    /// `(doc, cover, ..)`.
+    pub pattern: String,
+    /// The `#show:` rule's function, verbatim: `doc`, or
+    /// `doc.with(fix-cjk: true)`.
+    pub show: String,
+    /// How many `preamble` statements come before the `#let`; at least
+    /// `import_at`, since the `#let` calls what the import brings.
+    pub at: usize,
 }
 
 /// The closure of `#show: doc => conf(title: [..], doc)`: the template
@@ -166,13 +190,33 @@ fn is_zero(n: &usize) -> bool {
 
 /// A function argument: `name: value` or a positional `value`.
 /// `value` is Typst code, e.g. `[My title]` or `"de"`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnArg {
     /// Argument name; `None` for positional arguments.
     #[serde(default)]
     pub name: Option<String>,
     /// The argument as Typst code.
     pub value: String,
+    /// Comments on their own lines above the argument, verbatim (often
+    /// options a starter leaves commented out). Kept in template headers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<String>,
+    /// A comment after the argument on its line, with the space before it
+    /// (`"  // blind review"`). Kept in template headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl FnArg {
+    /// A named argument without comments.
+    pub fn named(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { name: Some(name.into()), value: value.into(), ..Self::default() }
+    }
+
+    /// A positional argument without comments.
+    pub fn positional(value: impl Into<String>) -> Self {
+        Self { value: value.into(), ..Self::default() }
+    }
 }
 
 impl Node {

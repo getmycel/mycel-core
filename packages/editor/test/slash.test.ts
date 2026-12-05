@@ -1,6 +1,6 @@
 /** Slash menu filtering (the plugin itself is covered by the web smoke test). */
 import { describe, expect, test } from "bun:test";
-import { SLASH_ITEMS, type TemplateAttr, filterSlashItems, pluginCallSource, pluginCommandItem, templateCallee, templateFunctionItem, templateShowLabel, templateWithArgs, templateWithImport } from "../src/slash";
+import { SLASH_ITEMS, type TemplateAttr, filterSlashItems, pluginCallSource, pluginCommandItem, templateCallee, templateFunctionItem, templateArgsFromForm, templateSetup, templateShowLabel, templateWithArgs, templateWithSetup, templateWithImport } from "../src/slash";
 
 const ids = (query: string) => filterSlashItems(query).map((item) => item.id);
 
@@ -127,7 +127,67 @@ describe("closure templates", () => {
   });
 
   test("should_label_the_show_rule_by_its_form", () => {
-    expect(templateShowLabel(closure([], 0))).toBe("doc => exam(..)");
-    expect(templateShowLabel({ package: "@x", items: [], module: "t", name: "conf", args: [] })).toBe("t.conf.with(..)");
+    expect(templateShowLabel(closure([], 0))).toBe("#show: doc => exam(..)");
+    expect(templateShowLabel({ package: "@x", items: [], module: "t", name: "conf", args: [] })).toBe("#show: t.conf.with(..)");
+  });
+});
+
+describe("templateArgsFromForm", () => {
+  const twoside = { name: "twoside", value: "true", comments: ["// doctype: \"master\","], note: "  // print" };
+  const title = { name: "title", value: "[T]" };
+  const body = { value: "doc" };
+
+  test("keeps each argument's place and comments when its value changes", () => {
+    expect(templateArgsFromForm([twoside, body, title], [["title", "[U]"], ["twoside", "false"]])).toEqual([
+      { ...twoside, value: "false" },
+      body,
+      { name: "title", value: "[U]" },
+    ]);
+  });
+
+  test("drops cleared arguments and adds new ones last, in form order", () => {
+    expect(templateArgsFromForm([twoside, title], [["lang", '"de"'], ["twoside", ""], ["title", "[T]"], ["font", ""]])).toEqual([
+      title,
+      { name: "lang", value: '"de"' },
+    ]);
+  });
+});
+
+describe("documentclass templates", () => {
+  const template: TemplateAttr = {
+    package: "@preview/modern-nju-thesis:0.4.1",
+    items: ["documentclass"],
+    name: "documentclass",
+    args: [],
+    preamble: ["// before", "#set text(lang: \"zh\")", "", "// settings"],
+    importAt: 1,
+    class: { pattern: "(doc, cover)", show: "doc", at: 3 },
+  };
+
+  test("labels the header by its `#let`", () => {
+    expect(templateShowLabel(template)).toBe("#let (..) = documentclass(..)");
+  });
+
+  test("splits the setup where the import and the `#let` go", () => {
+    expect(templateSetup(template)).toEqual({
+      before: ["// before"],
+      between: ["#set text(lang: \"zh\")", ""],
+      after: ["// settings"],
+    });
+  });
+
+  test("keeps the `#let` between the same lines when the setup changes", () => {
+    const next = templateWithSetup(template, { before: [], between: ["#set text(lang: \"en\")"], after: ["// a", "// b"] });
+    expect(next.preamble).toEqual(["#set text(lang: \"en\")", "// a", "// b"]);
+    expect(next.importAt).toBe(0);
+    expect(next.class).toEqual({ pattern: "(doc, cover)", show: "doc", at: 1 });
+    expect(templateSetup(next).after).toEqual(["// a", "// b"]);
+  });
+
+  test("puts everything after the import before the `#show:` without a class", () => {
+    const plain = { ...template, class: undefined };
+    expect(templateSetup(plain).between).toEqual([]);
+    expect(templateSetup(plain).after).toEqual(["#set text(lang: \"zh\")", "", "// settings"]);
+    expect(templateWithSetup(plain, templateSetup(plain))).toEqual(plain);
   });
 });

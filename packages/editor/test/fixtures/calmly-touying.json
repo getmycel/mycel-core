@@ -8,6 +8,14 @@
           "value": "config-info(\n    title: [Your Presentation Title],\n    subtitle: [Conference or Event Name],\n    author: [Your Name],\n    date: datetime.today(),\n    institution: [Your Institution],\n  )"
         }
       ],
+      "argsEnd": [
+        "// Theme options (all optional):",
+        "// variant: \"light\",        // \"light\" | \"dark\"",
+        "// colortheme: \"tomorrow\",  // \"tomorrow\" | \"warm-amber\" | \"paper\" | \"dracula\"",
+        "// progressbar: \"foot\",     // \"foot\" | \"head\" | \"frametitle\" | \"none\"",
+        "// header-style: \"moloch\",  // \"moloch\" | \"minimal\"",
+        "// title-layout: \"moloch\",  // \"moloch\" | \"centered\" | \"split\""
+      ],
       "importAt": 5,
       "items": [
         "*"

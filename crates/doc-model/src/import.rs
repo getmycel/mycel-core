@@ -8,7 +8,7 @@ use serde_json::Value;
 use typst_syntax::ast::{self, AstNode};
 use typst_syntax::{SyntaxKind, SyntaxNode};
 
-use crate::model::{Closure, FnArg, Mark, Node, Template, kind, mark};
+use crate::model::{Class, Closure, FnArg, Mark, Node, Template, kind, mark};
 
 /// Parse Typst source into a `doc` node.
 ///
@@ -127,6 +127,12 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
                         if has_args {
                             break;
                         }
+                    } else if let Some(candidate) = class_show(show, &setup) {
+                        // The class's own show rule is the template, even
+                        // without arguments; later ones (`#show: mainmatter`)
+                        // are the body's.
+                        found = Some((setup.len(), candidate, i + 2 + semi));
+                        break;
                     }
                     Setup::Text(text)
                 } else {
@@ -141,8 +147,15 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
     }
 
     let (before_show, show, rest) = found?;
-    let setup = &setup[..before_show];
-    let at = resolve(setup, &show.name)?;
+    let template = header_template(&setup[..before_show], show)?;
+    Some(TemplateHeader { template, rest })
+}
+
+/// The template of a header: the setup before its `#show:` and the show.
+fn header_template(setup: &[Setup], show: TemplateShow) -> Option<Template> {
+    // A class's function is resolved before its `#let`.
+    let let_index = show.class.as_ref().map(|(index, _)| *index);
+    let at = resolve(&setup[..let_index.unwrap_or(setup.len())], &show.name)?;
     let Setup::Import { package, items, module, .. } = &setup[at] else { return None };
     // Through a module, the template is its path inside it (`t.ieee` → `ieee`).
     let name = match module {
@@ -151,9 +164,14 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
     };
     let mut preamble = Vec::new();
     let mut import_at = 0;
+    let mut class_at = 0;
     for (index, statement) in setup.iter().enumerate() {
         if index == at {
             import_at = preamble.len();
+            continue;
+        }
+        if Some(index) == let_index {
+            class_at = preamble.len();
             continue;
         }
         preamble.push(match statement {
@@ -161,7 +179,7 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
             Setup::Text(text) | Setup::Import { text, .. } => text.clone(),
         });
     }
-    let template = Template {
+    Some(Template {
         package: package.clone(),
         items: items.clone(),
         module: module.clone(),
@@ -170,8 +188,9 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
         preamble,
         import_at,
         closure: show.closure,
-    };
-    Some(TemplateHeader { template, rest })
+        args_end: show.end,
+        class: show.class.map(|(_, class)| Class { at: class_at, ..class }),
+    })
 }
 
 /// A `#show: name`, `#show: name.with(..)` or `#show: doc => name(.., doc)`
@@ -179,7 +198,60 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
 struct TemplateShow {
     name: String,
     args: Vec<FnArg>,
+    /// Comment lines after the last argument.
+    end: Vec<String>,
     closure: Option<Closure>,
+    /// For `#let (doc, ..) = documentclass(..)` then `#show: doc`, which
+    /// setup statement is the `#let`, and its pattern and the show rule.
+    class: Option<(usize, Class)>,
+}
+
+/// `#show: doc` or `#show: doc.with(..)` where `doc` comes from a setup
+/// `#let (doc, ..) = name(..)` and `name` from a template import before it:
+/// the template is `name`, with that call's arguments.
+fn class_show(show: ast::ShowRule<'_>, setup: &[Setup]) -> Option<TemplateShow> {
+    if show.selector().is_some() {
+        return None;
+    }
+    let head = match show.transform() {
+        ast::Expr::Ident(ident) => ident,
+        ast::Expr::FuncCall(call) => match call.callee() {
+            ast::Expr::FieldAccess(access) if access.field().get() == "with" => match access.target() {
+                ast::Expr::Ident(ident) => ident,
+                _ => return None,
+            },
+            _ => return None,
+        },
+        _ => return None,
+    };
+    // The last `#let` binding the name; a later plain `#let` rebinding it
+    // stops this, as the name then isn't the call's result.
+    let (index, text) = setup.iter().enumerate().rev().find_map(|(index, statement)| match statement {
+        Setup::Text(text) => {
+            let binds = typst_syntax::parse_code(text.trim_start_matches('#'))
+                .children()
+                .filter_map(SyntaxNode::cast::<ast::LetBinding>)
+                .any(|binding| binding.kind().bindings().iter().any(|ident| ident.get() == head.get()));
+            binds.then_some((index, text))
+        }
+        _ => None,
+    })?;
+    let code = typst_syntax::parse_code(text.strip_prefix('#')?);
+    // Exactly one `#let`, nothing else (a comment after it would be lost).
+    let mut children = code.children().filter(|node| !is_trivia(node));
+    let (Some(binding), None) = (children.next().and_then(SyntaxNode::cast::<ast::LetBinding>), children.next()) else {
+        return None;
+    };
+    let ast::LetBindingKind::Normal(pattern @ ast::Pattern::Destructuring(_)) = binding.kind() else { return None };
+    let Some(ast::Expr::FuncCall(call)) = binding.init() else { return None };
+    let name = ident_path(call.callee())?;
+    resolve(&setup[..index], &name)?;
+    let CallArgs { list, end, trailing } = fn_args(call.args())?;
+    if !trailing.is_empty() {
+        return None;
+    }
+    let class = Class { pattern: src(pattern.to_untyped()), show: src(show.transform().to_untyped()), at: 0 };
+    Some(TemplateShow { name, args: list, end, closure: None, class: Some((index, class)) })
 }
 
 /// The template function and arguments of a `#show:` everything-rule.
@@ -187,27 +259,26 @@ fn template_show(show: ast::ShowRule<'_>) -> Option<TemplateShow> {
     if show.selector().is_some() {
         return None;
     }
-    let (name, args, closure) = match show.transform() {
+    match show.transform() {
         ast::Expr::FuncCall(call) => {
             let ast::Expr::FieldAccess(access) = call.callee() else { return None };
             if access.field().get() != "with" {
                 return None;
             }
-            (ident_path(access.target())?, fn_args(call.args())?.0, None)
+            let CallArgs { list, end, .. } = fn_args(call.args())?;
+            Some(TemplateShow { name: ident_path(access.target())?, args: list, end, closure: None, class: None })
         }
-        ast::Expr::Closure(closure) => {
-            let (name, args, closure) = template_closure(closure)?;
-            (name, args, Some(closure))
+        ast::Expr::Closure(closure) => template_closure(closure),
+        transform => {
+            Some(TemplateShow { name: ident_path(transform)?, args: Vec::new(), end: Vec::new(), closure: None, class: None })
         }
-        transform => (ident_path(transform)?, Vec::new(), None),
-    };
-    Some(TemplateShow { name, args, closure })
+    }
 }
 
 /// `doc => name(.., doc, ..)`: one plain parameter, passed once, as a
 /// positional argument of a call to the template function. Its other
 /// arguments are the template's; the body's place among them is kept.
-fn template_closure(closure: ast::Closure<'_>) -> Option<(String, Vec<FnArg>, Closure)> {
+fn template_closure(closure: ast::Closure<'_>) -> Option<TemplateShow> {
     let mut params = closure.params().children();
     let (Some(ast::Param::Pos(ast::Pattern::Normal(ast::Expr::Ident(param)))), None) = (params.next(), params.next())
     else {
@@ -219,13 +290,20 @@ fn template_closure(closure: ast::Closure<'_>) -> Option<(String, Vec<FnArg>, Cl
     if name.split('.').next() == Some(param.as_str()) {
         return None;
     }
-    let (mut args, trailing) = fn_args(call.args())?;
+    let CallArgs { list: mut args, mut end, trailing } = fn_args(call.args())?;
     if !trailing.is_empty() || ident_uses(call.args().to_untyped(), &param) != 1 {
         return None;
     }
     let at = args.iter().position(|arg| arg.name.is_none() && arg.value == param)?;
-    args.remove(at);
-    Some((name, args, Closure { param, at }))
+    // The body's comments stay where they were, above what follows it.
+    let body = args.remove(at);
+    let mut comments = body.comments;
+    comments.extend(body.note.map(|note| note.trim_start().to_owned()));
+    match args.get_mut(at) {
+        Some(next) => next.comments.splice(0..0, comments).for_each(drop),
+        None => end.splice(0..0, comments).for_each(drop),
+    }
+    Some(TemplateShow { name, args, end, closure: Some(Closure { param, at }), class: None })
 }
 
 /// How often identifier `name` appears in `node` (in code or math).
@@ -329,34 +407,81 @@ const BUILTIN_TRANSFORMS: &[&str] = &[
     "strong", "text", "underline", "upper",
 ];
 
+/// The arguments of a call, see [`fn_args`].
+struct CallArgs<'a> {
+    /// Positional and named arguments, with the comments around them.
+    list: Vec<FnArg>,
+    /// Comment lines after the last argument, before `)`.
+    end: Vec<String>,
+    /// Content blocks after `)` (`f(..)[a][b]`).
+    trailing: Vec<ast::ContentBlock<'a>>,
+}
+
+impl<'a> CallArgs<'a> {
+    /// The arguments without their comments, and the trailing content
+    /// blocks. Function blocks and marks don't keep comments (yet).
+    fn plain(self) -> (Vec<FnArg>, Vec<ast::ContentBlock<'a>>) {
+        let list = self.list.into_iter().map(|arg| FnArg { name: arg.name, value: arg.value, ..FnArg::default() });
+        (list.collect(), self.trailing)
+    }
+}
+
 /// Positional/named arguments plus trailing content blocks (`f(..)[a][b]`).
-/// Returns `None` for argument spreads, which the block model cannot hold.
-fn fn_args(args: ast::Args<'_>) -> Option<(Vec<FnArg>, Vec<ast::ContentBlock<'_>>)> {
-    let mut list = Vec::new();
+/// A comment on its own line goes with the argument below it, one after an
+/// argument on its line is that argument's `note`. Returns `None` for
+/// argument spreads, which the block model cannot hold.
+fn fn_args(args: ast::Args<'_>) -> Option<CallArgs<'_>> {
+    let mut list: Vec<FnArg> = Vec::new();
     let mut trailing = Vec::new();
+    let mut pending = Vec::new();
+    let mut end = Vec::new();
     let mut in_parens = false;
+    // Whether a comment here would sit on the last argument's line, and the
+    // space before it.
+    let mut same_line = false;
+    let mut gap = String::new();
     for child in args.to_untyped().children() {
         match child.kind() {
             SyntaxKind::LeftParen => in_parens = true,
-            SyntaxKind::RightParen => in_parens = false,
+            SyntaxKind::RightParen => {
+                in_parens = false;
+                end.append(&mut pending);
+            }
             // Content blocks after `)` (or without parentheses) are bodies.
             SyntaxKind::ContentBlock if !in_parens => trailing.push(child.cast()?),
             SyntaxKind::Spread => return None,
+            SyntaxKind::Space => {
+                gap = src(child);
+                if gap.contains('\n') {
+                    same_line = false;
+                    gap.clear();
+                }
+            }
+            SyntaxKind::LineComment | SyntaxKind::BlockComment => {
+                let comment = src(child);
+                match list.last_mut() {
+                    Some(previous) if same_line && previous.note.is_none() => previous.note = Some(format!("{gap}{comment}")),
+                    _ => pending.push(comment),
+                }
+                gap.clear();
+            }
             SyntaxKind::Named => {
                 let named = child.cast::<ast::Named>()?;
                 list.push(FnArg {
-                    name: Some(named.name().get().to_string()),
-                    value: src(named.expr().to_untyped()),
+                    comments: std::mem::take(&mut pending),
+                    ..FnArg::named(named.name().get(), src(named.expr().to_untyped()))
                 });
+                same_line = true;
             }
             _ => {
                 if child.cast::<ast::Expr>().is_some() {
-                    list.push(FnArg { name: None, value: src(child) });
+                    list.push(FnArg { comments: std::mem::take(&mut pending), ..FnArg::positional(src(child)) });
+                    same_line = true;
                 }
             }
         }
     }
-    Some((list, trailing))
+    Some(CallArgs { list, end, trailing })
 }
 
 // ---- blocks -----------------------------------------------------------------
@@ -690,16 +815,16 @@ fn code_expr_block(expr: &SyntaxNode, source: &str) -> Node {
     let Some(call) = expr.cast::<ast::FuncCall>() else { return raw_block(source) };
     let callee = call.callee();
     let is_name = matches!(callee, ast::Expr::Ident(_) | ast::Expr::FieldAccess(_));
-    let Some((args, trailing)) = fn_args(call.args()).filter(|_| is_name) else {
+    let Some((args, trailing)) = fn_args(call.args()).filter(|_| is_name).map(CallArgs::plain) else {
         return raw_block(source);
     };
     let name = src(callee.to_untyped());
 
     match (name.as_str(), args.as_slice(), trailing.as_slice()) {
-        ("line", [FnArg { name: Some(n), value }], []) if n == "length" && value == "100%" => {
+        ("line", [FnArg { name: Some(n), value, .. }], []) if n == "length" && value == "100%" => {
             Node::new(kind::HORIZONTAL_RULE)
         }
-        ("quote", [FnArg { name: Some(n), value }], [body]) if n == "block" && value == "true" => {
+        ("quote", [FnArg { name: Some(n), value, .. }], [body]) if n == "block" && value == "true" => {
             Node::new(kind::BLOCKQUOTE).with(body_blocks(*body))
         }
         ("image", _, []) => image(&args).unwrap_or_else(|| raw_block(source)),
@@ -855,27 +980,27 @@ fn colorish(expr: ast::Expr<'_>) -> bool {
 fn inline_call(expr: &SyntaxNode, marks: &[Mark], out: &mut Vec<Node>) -> bool {
     let Some(call) = expr.cast::<ast::FuncCall>() else { return false };
     let ast::Expr::Ident(callee) = call.callee() else { return false };
-    let Some((args, trailing)) = fn_args(call.args()) else { return false };
+    let Some((args, trailing)) = fn_args(call.args()).map(CallArgs::plain) else { return false };
     let mark = match (callee.as_str(), args.as_slice(), trailing.as_slice()) {
         ("strong", [], [_]) => Mark::new(mark::BOLD),
         ("emph", [], [_]) => Mark::new(mark::ITALIC),
         ("underline", [], [_]) => Mark::new(mark::UNDERLINE),
         ("strike", [], [_]) => Mark::new(mark::STRIKE),
-        ("text", [FnArg { name, value }], [_]) if name.as_deref().is_none_or(|n| n == "fill") && is_color(value) => {
+        ("text", [FnArg { name, value, .. }], [_]) if name.as_deref().is_none_or(|n| n == "fill") && is_color(value) => {
             Mark::with_attr(mark::COLOR, "color", value.trim())
         }
         ("highlight", [], [_]) => Mark::new(mark::HIGHLIGHT),
-        ("highlight", [FnArg { name: Some(name), value }], [_]) if name == "fill" => {
+        ("highlight", [FnArg { name: Some(name), value, .. }], [_]) if name == "fill" => {
             Mark::with_attr(mark::HIGHLIGHT, "fill", value.trim())
         }
         ("smallcaps", [], [_]) => Mark::new(mark::SMALLCAPS),
         ("sub", [], [_]) => Mark::new(mark::SUB),
         ("super", [], [_]) => Mark::new(mark::SUPER),
-        ("link", [FnArg { name: None, value }], [_]) => match parse_str(value) {
+        ("link", [FnArg { name: None, value, .. }], [_]) => match parse_str(value) {
             Some(href) => Mark::link(href),
             None => return false,
         },
-        ("raw", [FnArg { name: None, value }], []) => {
+        ("raw", [FnArg { name: None, value, .. }], []) => {
             let Some(text) = parse_str(value) else { return false };
             push_text(out, &text, &with_mark(marks, Mark::new(mark::CODE)));
             return true;

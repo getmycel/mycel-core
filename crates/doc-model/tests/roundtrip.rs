@@ -108,10 +108,12 @@ fn serializer_should_emit_template_header() {
         items: vec!["ieee".into()],
         module: None,
         name: "ieee".into(),
-        args: vec![FnArg { name: Some("title".into()), value: "[A paper]".into() }],
+        args: vec![FnArg::named("title", "[A paper]")],
         preamble: Vec::new(),
         import_at: 0,
         closure: None,
+        args_end: Vec::new(),
+        class: None,
     };
     d.attrs.insert("template".into(), serde_json::to_value(&template).unwrap());
     assert_eq!(
@@ -291,7 +293,7 @@ Body text.
     let template: Template =
         serde_json::from_value(blocks.attrs["template"].clone()).expect("template detected");
     assert_eq!(template.name, "conf");
-    assert_eq!(template.args, vec![FnArg { name: Some("title".into()), value: "[Hello]".into() }]);
+    assert_eq!(template.args, vec![FnArg::named("title", "[Hello]")]);
     let again = from_typst(&typ(&blocks));
     assert_eq!(again, blocks);
 }
@@ -591,7 +593,7 @@ fn importer_should_read_a_closure_show_rule_as_the_template() {
     let d = mycel_doc_model::from_typst(source);
     let template = template_of(&d).expect("a template header");
     assert_eq!(template.name, "exam");
-    assert_eq!(template.args, vec![FnArg { name: Some("title".into()), value: "[T]".into() }]);
+    assert_eq!(template.args, vec![FnArg::named("title", "[T]")]);
     assert_eq!(template.closure, Some(mycel_doc_model::Closure { param: "doc".into(), at: 0 }));
     assert_eq!(typ(&d), source);
 }
@@ -604,7 +606,7 @@ fn closure_template_should_keep_the_body_last_and_take_new_arguments_before_it()
     assert_eq!((template.module.as_deref(), template.name.as_str()), (Some("t"), "conf"));
     assert_eq!(typ(&d), source);
     // The options form adds an argument: the body stays last.
-    template.args.push(FnArg { name: Some("title".into()), value: "[T]".into() });
+    template.args.push(FnArg::named("title", "[T]"));
     template.closure = Some(mycel_doc_model::Closure { param: "it".into(), at: 1 });
     let mut edited = d;
     edited.attrs.insert("template".into(), serde_json::to_value(&template).expect("json"));
@@ -643,4 +645,83 @@ fn closure_template_should_render_like_the_source() {
     let again = engine.compile();
     assert!(original.ok && again.ok, "{:?}", again.diagnostics);
     assert_eq!(again.pages, original.pages);
+}
+
+#[test]
+fn template_header_should_keep_the_comments_around_its_arguments() {
+    let source = "#import \"@preview/x:1.0.0\": conf\n#show: conf.with(\n  // doctype: \"master\",\n  twoside: true,  // print both sides\n  info: (\n    t: \"x\",\n    // inner\n  ),\n  // tail\n)\n\nBody\n";
+    let d = from_typst(source);
+    let template = template_of(&d).expect("template");
+    assert_eq!(template.args[0].comments, vec!["// doctype: \"master\",".to_string()]);
+    assert_eq!(template.args[0].note.as_deref(), Some("  // print both sides"));
+    assert_eq!(template.args_end, vec!["// tail".to_string()]);
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn template_header_should_keep_a_multi_line_string_argument_unchanged() {
+    let source = "#import \"@preview/x:1.0.0\": conf\n#show: conf.with(\n  title: \"An XMU Thesis\nPowered by Typst\",\n)\n\nBody\n";
+    let once = typ(&from_typst(source));
+    assert_eq!(once, source);
+    assert_eq!(typ(&from_typst(&once)), once);
+}
+
+#[test]
+fn closure_template_should_keep_comments_above_its_body() {
+    let source = "#import \"@preview/x:1.0.0\": conf\n#show: doc => conf(\n  title: [T],\n  // the body\n  doc,\n)\n\nBody\n";
+    let d = from_typst(source);
+    let template = template_of(&d).expect("template");
+    assert_eq!(template.args_end, vec!["// the body".to_string()]);
+    assert_eq!(typ(&d), "#import \"@preview/x:1.0.0\": conf\n#show: doc => conf(\n  title: [T],\n  doc,\n  // the body\n)\n\nBody\n");
+}
+
+const CLASS_TPL: &[u8] = b"#let documentclass(title: none, twoside: false) = (\n  doc: body => { set text(fill: blue); body },\n  cover: () => [Cover: #title],\n  mainmatter: body => { set heading(numbering: \"1.\"); body },\n)";
+
+#[test]
+fn importer_should_read_a_documentclass_let_and_its_show_as_the_template() {
+    let source = "#import \"tpl.typ\": documentclass\n\n#let (\n  // layout\n  doc, mainmatter,\n  cover,\n) = documentclass(\n  // twoside: true,\n  title: [T], // the title\n)\n\n// settings\n#show: doc\n\n#cover()\n\n#show: mainmatter\n\n= Intro\n";
+    let d = from_typst(source);
+    let template = template_of(&d).expect("template");
+    assert_eq!(template.name, "documentclass");
+    assert_eq!(template.args, vec![FnArg { comments: vec!["// twoside: true,".into()], note: Some(" // the title".into()), ..FnArg::named("title", "[T]") }]);
+    let class = template.class.as_ref().expect("class");
+    assert_eq!(class.pattern, "(\n  // layout\n  doc, mainmatter,\n  cover,\n)");
+    assert_eq!(class.show, "doc");
+    assert_eq!(template.preamble, vec!["", "", "// settings"]);
+    assert_eq!((template.import_at, class.at), (0, 1));
+    assert_eq!(typ(&d), source);
+
+    let mut engine = mycel_world::Engine::new();
+    engine.world.set_file("/tpl.typ", CLASS_TPL.to_vec()).expect("file");
+    engine.world.set_main(source);
+    let original = engine.compile();
+    assert!(original.ok, "{:?}", original.diagnostics);
+}
+
+#[test]
+fn documentclass_template_should_keep_show_arguments_and_take_new_call_arguments() {
+    let source = "#import \"@preview/x:1.0.0\": *\n#let (doc, cover) = documentclass(title: [T])\n#show: doc.with(fix-cjk: true)\n\nBody\n";
+    let mut d = from_typst(source);
+    let mut template = template_of(&d).expect("template");
+    assert_eq!(template.class.as_ref().map(|class| class.show.as_str()), Some("doc.with(fix-cjk: true)"));
+    template.args.push(FnArg::named("twoside", "true"));
+    d.attrs.insert("template".into(), serde_json::to_value(&template).expect("json"));
+    assert_eq!(
+        typ(&d),
+        "#import \"@preview/x:1.0.0\": *\n#let (doc, cover) = documentclass(\n  title: [T],\n  twoside: true,\n)\n#show: doc.with(fix-cjk: true)\n\nBody\n"
+    );
+}
+
+#[test]
+fn importer_should_not_read_a_let_that_is_not_an_imported_call_as_a_class() {
+    for source in [
+        // A local function.
+        "#import \"@preview/x:1.0.0\": conf\n#let mk() = (doc: x => x)\n#let (doc,) = mk()\n#show: doc\n\nBody\n",
+        // Not a destructuring.
+        "#import \"@preview/x:1.0.0\": *\n#let doc = conf.with(title: [T])\n#show: doc\n\nBody\n",
+        // The `#let` is rebound before the show.
+        "#import \"@preview/x:1.0.0\": *\n#let (doc, cover) = documentclass()\n#let doc = x => x\n#show: doc\n\nBody\n",
+    ] {
+        assert!(template_of(&from_typst(source)).is_none(), "{source}");
+    }
 }

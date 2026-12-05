@@ -59,6 +59,16 @@ export interface PackageFunction {
   params: readonly { kind: "positional" | "named" | "variadic" }[];
 }
 
+/** An argument of the template call, with the comments the source has around it. */
+export interface TemplateArg {
+  name?: string | null;
+  value: string;
+  /** Comment lines above the argument, verbatim. */
+  comments?: string[];
+  /** A comment after the argument on its line, with the space before it. */
+  note?: string;
+}
+
 /** The document's template header (`template` doc attribute). */
 export interface TemplateAttr {
   package: string;
@@ -71,7 +81,9 @@ export interface TemplateAttr {
   module?: string;
   /** The template function; for a module import, its path inside the module. */
   name: string;
-  args: { name?: string | null; value: string }[];
+  args: TemplateArg[];
+  /** Comment lines after the last argument, before the closing `)`. */
+  argsEnd?: string[];
   /**
    * Setup statements around the import, before the `#show:`, verbatim and in
    * order (`#let`, `#set`, other imports, comments; `""` is a blank line).
@@ -84,6 +96,14 @@ export interface TemplateAttr {
    * and the body's index among `args`.
    */
   closure?: { param: string; at: number };
+  /**
+   * For a template function that returns the show rule and page functions
+   * (`#let (doc, cover, ..) = documentclass(..)` then `#show: doc`): the
+   * `#let`'s pattern, the show rule's function (`doc`, or
+   * `doc.with(fix-cjk: true)`), and how many `preamble` lines come before
+   * the `#let`. `args` are the call's then.
+   */
+  class?: { pattern: string; show: string; at: number };
 }
 
 /**
@@ -107,8 +127,7 @@ export function templateCallee(template: Pick<TemplateAttr, "module" | "name">, 
 
 /**
  * `template` with new `args`. For a closure show rule, the body keeps its
- * place: after the same positional arguments, or last if it was last (the
- * options form keeps positional arguments first and re-adds named ones).
+ * place: after the same positional arguments, or last if it was last.
  */
 export function templateWithArgs(template: TemplateAttr, args: TemplateAttr["args"]): TemplateAttr {
   const closure = template.closure;
@@ -123,10 +142,66 @@ export function templateWithArgs(template: TemplateAttr, args: TemplateAttr["arg
   return { ...template, args, closure: { ...closure, at } };
 }
 
-/** The template's `#show:` rule in short: `ieee.with(..)`, or `doc => ieee(..)` for a closure. */
+/**
+ * The header's setup lines (`preamble`) in the places they go: before the
+ * template's import, between it and a class's `#let (..) = documentclass(..)`
+ * (always empty without a class), and before the `#show:`.
+ */
+export interface TemplateSetup {
+  before: string[];
+  between: string[];
+  after: string[];
+}
+
+/** `template`'s setup lines, split where the import and a class's `#let` go. */
+export function templateSetup(template: TemplateAttr): TemplateSetup {
+  const preamble = template.preamble ?? [];
+  const importAt = Math.min(template.importAt ?? 0, preamble.length);
+  const classAt = template.class ? Math.min(Math.max(template.class.at, importAt), preamble.length) : importAt;
+  return {
+    before: preamble.slice(0, importAt),
+    between: preamble.slice(importAt, classAt),
+    after: preamble.slice(classAt),
+  };
+}
+
+/** `template` with new setup lines, the import and a class's `#let` kept between the same parts. */
+export function templateWithSetup(template: TemplateAttr, setup: TemplateSetup): TemplateAttr {
+  const importAt = setup.before.length;
+  const preamble = [...setup.before, ...setup.between, ...setup.after];
+  const next: TemplateAttr = { ...template, preamble, importAt };
+  if (template.class) next.class = { ...template.class, at: importAt + setup.between.length };
+  return next;
+}
+
+/**
+ * The arguments after the options form saves: `form` holds the value of each
+ * parameter it shows (empty when cleared). Arguments it doesn't show stay as
+ * they are; the ones it shows keep their place and comments with their new
+ * value, or go when cleared; new ones come last, in form order.
+ */
+export function templateArgsFromForm(args: TemplateArg[], form: [name: string, value: string][]): TemplateArg[] {
+  const values = new Map(form);
+  const kept = args.flatMap((arg) => {
+    if (!arg.name || !values.has(arg.name)) return [arg];
+    const value = values.get(arg.name) ?? "";
+    values.delete(arg.name);
+    if (!value) return [];
+    return [value === arg.value ? arg : { ...arg, value }];
+  });
+  const added = [...values].filter(([, value]) => value).map(([name, value]) => ({ name, value }));
+  return [...kept, ...added];
+}
+
+/**
+ * The template's header rule in short: `#show: ieee.with(..)`,
+ * `#show: doc => ieee(..)` for a closure, or `#let (..) = documentclass(..)`
+ * for a class.
+ */
 export function templateShowLabel(template: TemplateAttr): string {
   const callee = templateCallee(template);
-  return template.closure ? `${template.closure.param} => ${callee}(..)` : `${callee}.with(..)`;
+  if (template.class) return `#let (..) = ${callee}(..)`;
+  return template.closure ? `#show: ${template.closure.param} => ${callee}(..)` : `#show: ${callee}.with(..)`;
 }
 
 /**
