@@ -1,24 +1,31 @@
 {
   "type": "doc",
+  "attrs": {
+    "template": {
+      "args": [
+        {
+          "name": null,
+          "value": "config-info(\n    title: [Your Presentation Title],\n    subtitle: [Conference or Event Name],\n    author: [Your Name],\n    date: datetime.today(),\n    institution: [Your Institution],\n  )"
+        }
+      ],
+      "importAt": 5,
+      "items": [
+        "*"
+      ],
+      "name": "calmly",
+      "package": "@preview/calmly-touying:0.2.0",
+      "preamble": [
+        "// Calmly-Touying Presentation Template",
+        "// A calm, modern presentation theme with Moloch-inspired design",
+        "//",
+        "// Documentation: https://github.com/YHan228/calmly-touying",
+        "",
+        "",
+        "// Configure your presentation"
+      ]
+    }
+  },
   "content": [
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "// Calmly-Touying Presentation Template\n// A calm, modern presentation theme with Moloch-inspired design\n//\n// Documentation: https://github.com/YHan228/calmly-touying"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#import \"@preview/calmly-touying:0.2.0\": *"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "// Configure your presentation\n#show: calmly.with(\n  config-info(\n    title: [Your Presentation Title],\n    subtitle: [Conference or Event Name],\n    author: [Your Name],\n    date: datetime.today(),\n    institution: [Your Institution],\n  ),\n  // Theme options (all optional):\n  // variant: \"light\",        // \"light\" | \"dark\"\n  // colortheme: \"tomorrow\",  // \"tomorrow\" | \"warm-amber\" | \"paper\" | \"dracula\"\n  // progressbar: \"foot\",     // \"foot\" | \"head\" | \"frametitle\" | \"none\"\n  // header-style: \"moloch\",  // \"moloch\" | \"minimal\"\n  // title-layout: \"moloch\",  // \"moloch\" | \"centered\" | \"split\"\n)"
-      }
-    },
     {
       "type": "functionBlock",
       "attrs": {

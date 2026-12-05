@@ -1,18 +1,35 @@
 {
   "type": "doc",
+  "attrs": {
+    "template": {
+      "args": [
+        {
+          "name": "title",
+          "value": "[Mycel spike: templates and live data]"
+        },
+        {
+          "name": "authors",
+          "value": "((name: \"Mycel\", organization: [getmycel]),)"
+        },
+        {
+          "name": "abstract",
+          "value": "[An unmodified Typst Universe template, plus a card rendered from an HTTP request made through `@mycel/sdk`.]"
+        }
+      ],
+      "importAt": 1,
+      "items": [
+        "ieee"
+      ],
+      "name": "ieee",
+      "package": "@preview/charged-ieee:0.1.4",
+      "preamble": [
+        "// A Universe template + a Mycel SDK \"plugin\" fetching live data.",
+        "#import \"@mycel/sdk:0.1.0\": request, when-ready",
+        ""
+      ]
+    }
+  },
   "content": [
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "// A Universe template + a Mycel SDK \"plugin\" fetching live data.\n#import \"@preview/charged-ieee:0.1.4\": ieee\n#import \"@mycel/sdk:0.1.0\": request, when-ready"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#show: ieee.with(\n  title: [Mycel spike: templates and live data],\n  authors: ((name: \"Mycel\", organization: [getmycel]),),\n  abstract: [An unmodified Typst Universe template, plus a card rendered from an HTTP request made through `@mycel/sdk`.],\n)"
-      }
-    },
     {
       "type": "heading",
       "attrs": {

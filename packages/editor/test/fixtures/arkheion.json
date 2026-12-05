@@ -29,7 +29,10 @@
         "arkheion-appendices"
       ],
       "name": "arkheion",
-      "package": "@preview/arkheion:0.1.3"
+      "package": "@preview/arkheion:0.1.3",
+      "preamble": [
+        ""
+      ]
     }
   },
   "content": [
@@ -883,7 +886,14 @@
     {
       "type": "rawTypst",
       "attrs": {
-        "source": "// Create appendix section\n#show: arkheion-appendices",
+        "source": "// Create appendix section",
+        "tight": true
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#show: arkheion-appendices",
         "tight": true
       }
     },

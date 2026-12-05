@@ -1,36 +1,55 @@
 {
   "type": "doc",
+  "attrs": {
+    "template": {
+      "args": [
+        {
+          "name": "title",
+          "value": "[How to Make a Proceedings Paper Submission]"
+        },
+        {
+          "name": "author-info",
+          "value": "format-authors(\n    authors: (\n      (\n        name: [Author N. One],\n        email: \"a1@uni.edu\",\n        super: [1],\n      ),\n      (\n        name: [Author Number Two],\n        super: [2],\n      ),\n    ),\n    affiliations: (\n      (super: [1], affil: [Department of Hypothetical Sciences, University of Illustrations]),\n      (super: [2], affil: [Department of Example Studies, University of Demonstrations]),\n    ),\n  )"
+        },
+        {
+          "name": "abstract",
+          "value": "[\n    Include no author information in the initial submission, to facilitate blind review. AI tools cannot be listed as authors, and authors retain full responsibility for the accuracy, integrity, and originality of all content in their manuscripts. This includes verifying factual claims, ensuring proper attribution of ideas, and confirming that the work meets standards for academic integrity and does not contain plagiarized content. See the Acknowledgments section of the template for AI use declaration and acknowledgment. The abstract should be one paragraph, no more than 150~words, indented 1/8~inch on both sides, in 9~point font with single spacing. The heading \"*Abstract*\" should be 10~point, bold, centered, with one line of space below it. This one-paragraph abstract section is required only for standard proceedings papers. Following the abstract should be a blank line, followed by the header \"*Keywords:*\" and a list of descriptive keywords separated by semicolons, all in 9~point font, as shown below.\n  ]"
+        },
+        {
+          "name": "keywords",
+          "value": "(\n    \"add your choice of indexing terms or keywords\",\n    \"kindly use a semicolon\",\n    \"between each term\",\n  )"
+        },
+        {
+          "name": "anonymize",
+          "value": "anonymize"
+        },
+        {
+          "name": "hyphenate",
+          "value": "hyphenate"
+        }
+      ],
+      "importAt": 5,
+      "items": [
+        "cogsci",
+        "format-authors"
+      ],
+      "name": "cogsci",
+      "package": "@preview/cogsci-conference:0.1.3",
+      "preamble": [
+        "//",
+        "// Annual Cognitive Science Conference",
+        "// Sample Typst Paper -- Proceedings Format",
+        "//",
+        "",
+        "",
+        "#let anonymize = true // Set to false for the final submission",
+        "",
+        "#let hyphenate = true // Set to false to disable hyphenation (useful for proofreading)",
+        ""
+      ]
+    }
+  },
   "content": [
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "//\n// Annual Cognitive Science Conference\n// Sample Typst Paper -- Proceedings Format\n//"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#import \"@preview/cogsci-conference:0.1.3\": cogsci, format-authors"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#let anonymize = true // Set to false for the final submission"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#let hyphenate = true // Set to false to disable hyphenation (useful for proofreading)"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#show: cogsci.with(\n  title: [How to Make a Proceedings Paper Submission],\n  author-info: format-authors(\n    authors: (\n      (\n        name: [Author N. One],\n        email: \"a1@uni.edu\",\n        super: [1],\n      ),\n      (\n        name: [Author Number Two],\n        super: [2],\n      ),\n    ),\n    affiliations: (\n      (super: [1], affil: [Department of Hypothetical Sciences, University of Illustrations]),\n      (super: [2], affil: [Department of Example Studies, University of Demonstrations]),\n    ),\n  ),\n  abstract: [\n    Include no author information in the initial submission, to facilitate blind review. AI tools cannot be listed as authors, and authors retain full responsibility for the accuracy, integrity, and originality of all content in their manuscripts. This includes verifying factual claims, ensuring proper attribution of ideas, and confirming that the work meets standards for academic integrity and does not contain plagiarized content. See the Acknowledgments section of the template for AI use declaration and acknowledgment. The abstract should be one paragraph, no more than 150~words, indented 1/8~inch on both sides, in 9~point font with single spacing. The heading \"*Abstract*\" should be 10~point, bold, centered, with one line of space below it. This one-paragraph abstract section is required only for standard proceedings papers. Following the abstract should be a blank line, followed by the header \"*Keywords:*\" and a list of descriptive keywords separated by semicolons, all in 9~point font, as shown below.\n  ],\n  keywords: (\n    \"add your choice of indexing terms or keywords\",\n    \"kindly use a semicolon\",\n    \"between each term\",\n  ),\n  anonymize: anonymize,\n  hyphenate: hyphenate,\n)"
-      }
-    },
     {
       "type": "heading",
       "attrs": {

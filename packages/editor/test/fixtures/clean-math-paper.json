@@ -566,7 +566,14 @@
     {
       "type": "rawTypst",
       "attrs": {
-        "source": "// Create appendix section\n#show: appendices",
+        "source": "// Create appendix section",
+        "tight": true
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#show: appendices",
         "tight": true
       }
     },

@@ -139,6 +139,21 @@ fn importer_should_find_a_template_header_after_comments() {
 }
 
 #[test]
+fn importer_should_keep_a_comment_above_a_statement_as_its_own_block() {
+    let source = "Intro\n\n// A note\n// on two lines\n#let x = 1\n#let y = 2\n// trailing note\n\nAfter\n";
+    let d = mycel_doc_model::from_typst(source);
+    let raws: Vec<&str> = d
+        .content
+        .iter()
+        .filter(|n| n.kind == kind::RAW_TYPST)
+        .map(|n| n.str_attr("source").unwrap_or_default())
+        .collect();
+    assert_eq!(raws, ["// A note\n// on two lines", "#let x = 1\n#let y = 2", "// trailing note"]);
+    assert_eq!(typ(&d), source);
+    assert_typst_round_trip(source);
+}
+
+#[test]
 fn importer_should_drop_the_semicolon_after_the_show_rule() {
     let source = "#import \"@preview/obsidius:0.2.0\": *\n#show: notes.with(\"My notes\");\n\nBody\n";
     let d = mycel_doc_model::from_typst(source);

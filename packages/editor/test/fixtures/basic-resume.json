@@ -1,24 +1,77 @@
 {
   "type": "doc",
+  "attrs": {
+    "template": {
+      "args": [
+        {
+          "name": "author",
+          "value": "name"
+        },
+        {
+          "name": "location",
+          "value": "location"
+        },
+        {
+          "name": "email",
+          "value": "email"
+        },
+        {
+          "name": "github",
+          "value": "github"
+        },
+        {
+          "name": "linkedin",
+          "value": "linkedin"
+        },
+        {
+          "name": "phone",
+          "value": "phone"
+        },
+        {
+          "name": "personal-site",
+          "value": "personal-site"
+        },
+        {
+          "name": "accent-color",
+          "value": "\"#26428b\""
+        },
+        {
+          "name": "font",
+          "value": "\"New Computer Modern\""
+        },
+        {
+          "name": "paper",
+          "value": "\"us-letter\""
+        },
+        {
+          "name": "author-position",
+          "value": "left"
+        },
+        {
+          "name": "personal-info-position",
+          "value": "left"
+        }
+      ],
+      "items": [
+        "*"
+      ],
+      "name": "resume",
+      "package": "@preview/basic-resume:0.2.10",
+      "preamble": [
+        "",
+        "// Put your personal information here, replacing mine",
+        "#let name = \"Stephen Xu\"",
+        "#let location = \"San Diego, CA\"",
+        "#let email = \"stxu@hmc.edu\"",
+        "#let github = \"github.com/stuxf\"",
+        "#let linkedin = \"linkedin.com/in/stuxf\"",
+        "#let phone = \"+1 (xxx) xxx-xxxx\"",
+        "#let personal-site = \"stuxf.dev\"",
+        ""
+      ]
+    }
+  },
   "content": [
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#import \"@preview/basic-resume:0.2.10\": *"
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "// Put your personal information here, replacing mine\n#let name = \"Stephen Xu\"\n#let location = \"San Diego, CA\"\n#let email = \"stxu@hmc.edu\"\n#let github = \"github.com/stuxf\"\n#let linkedin = \"linkedin.com/in/stuxf\"\n#let phone = \"+1 (xxx) xxx-xxxx\"\n#let personal-site = \"stuxf.dev\""
-      }
-    },
-    {
-      "type": "rawTypst",
-      "attrs": {
-        "source": "#show: resume.with(\n  author: name,\n  // All the lines below are optional.\n  // For example, if you want to to hide your phone number:\n  // feel free to comment those lines out and they will not show.\n  location: location,\n  email: email,\n  github: github,\n  linkedin: linkedin,\n  phone: phone,\n  personal-site: personal-site,\n  accent-color: \"#26428b\",\n  font: \"New Computer Modern\",\n  paper: \"us-letter\",\n  author-position: left,\n  personal-info-position: left,\n)"
-      }
-    },
     {
       "type": "rawTypst",
       "attrs": {

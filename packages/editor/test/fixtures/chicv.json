@@ -22,7 +22,14 @@
     {
       "type": "rawTypst",
       "attrs": {
-        "source": "// Feel free to change the margin below to best fit your own CV\n#set page(\n  margin: (x: 0.9cm, y: 1.3cm),\n)"
+        "source": "// Feel free to change the margin below to best fit your own CV",
+        "tight": true
+      }
+    },
+    {
+      "type": "rawTypst",
+      "attrs": {
+        "source": "#set page(\n  margin: (x: 0.9cm, y: 1.3cm),\n)"
       }
     },
     {

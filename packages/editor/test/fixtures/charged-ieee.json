@@ -32,7 +32,10 @@
         "ieee"
       ],
       "name": "ieee",
-      "package": "@preview/charged-ieee:0.1.4"
+      "package": "@preview/charged-ieee:0.1.4",
+      "preamble": [
+        ""
+      ]
     }
   },
   "content": [

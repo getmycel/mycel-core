@@ -25,7 +25,10 @@
         "article"
       ],
       "name": "newsletter",
-      "package": "@preview/dashing-dept-news:0.1.1"
+      "package": "@preview/dashing-dept-news:0.1.1",
+      "preamble": [
+        ""
+      ]
     }
   },
   "content": [

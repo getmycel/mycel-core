@@ -297,23 +297,26 @@ struct Blocks<'a> {
     out: Vec<Node>,
     para: Vec<&'a SyntaxNode>,
     sep: Sep,
-    /// Whether the last block is a raw statement that a following raw
-    /// statement on the next line should be merged into.
-    joinable: bool,
+    /// When the last block is a raw statement that a following raw statement
+    /// on the next line may be merged into: whether it is only comments.
+    /// Comments join comments and code joins code, so a note above a
+    /// statement stays a block of its own (and shows as a comment).
+    joinable: Option<bool>,
     /// Whether these blocks are the body of a list item.
     list_item: bool,
 }
 
 impl Blocks<'_> {
     fn new(list_item: bool) -> Self {
-        Self { out: Vec::new(), para: Vec::new(), sep: Sep::None, joinable: false, list_item }
+        Self { out: Vec::new(), para: Vec::new(), sep: Sep::None, joinable: None, list_item }
     }
 
     /// Push a finished block, recording how it is separated from the previous one.
     fn push(&mut self, block: Node) {
         let is_raw = block.kind == kind::RAW_TYPST;
+        let comment = is_raw && comments_only(block.str_attr("source").unwrap_or_default());
         if is_raw
-            && self.joinable
+            && self.joinable == Some(comment)
             && self.sep == Sep::Newline
             && let Some(last) = self.out.last_mut()
             && last.kind == kind::RAW_TYPST
@@ -340,7 +343,7 @@ impl Blocks<'_> {
             }
             self.out.push(block);
         }
-        self.joinable = is_raw;
+        self.joinable = is_raw.then_some(comment);
         self.sep = Sep::None;
     }
 
@@ -483,6 +486,20 @@ fn at_line_end(nodes: &[&SyntaxNode], i: usize) -> bool {
 
 fn src_range(nodes: &[&SyntaxNode]) -> String {
     nodes.iter().map(|n| src(n)).collect()
+}
+
+/// Whether markup `source` is nothing but comments (and whitespace).
+fn comments_only(source: &str) -> bool {
+    let root = typst_syntax::parse(source);
+    let mut any = false;
+    for node in root.children() {
+        match node.kind() {
+            SyntaxKind::LineComment | SyntaxKind::BlockComment => any = true,
+            SyntaxKind::Space | SyntaxKind::Parbreak => {}
+            _ => return false,
+        }
+    }
+    any
 }
 
 fn raw_block(source: &str) -> Node {
