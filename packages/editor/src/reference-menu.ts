@@ -7,7 +7,7 @@
  * It reports the same state shape as the block menu (`SlashMenuState`), so a
  * host can show both with one popup; each item removes the `@query` itself.
  */
-import { Extension } from "@tiptap/core";
+import { type Editor, Extension, type Range } from "@tiptap/core";
 import { type EditorState, PluginKey } from "@tiptap/pm/state";
 import { referenceTargets, type ReferenceTarget } from "./references";
 import type { SlashItem } from "./slash";
@@ -45,39 +45,67 @@ export function filterReferences(query: string, targets: readonly ReferenceTarge
   });
 }
 
+/** The reference `@key` and a space, replacing `range` (default: the selection). */
+export function insertReference(editor: Editor, key: string, range?: Range): void {
+  const content = [{ type: "rawInline", attrs: { source: `@${key}` } }, { type: "text", text: " " }];
+  const chain = editor.chain().focus();
+  (range ? chain.insertContentAt(range, content) : chain.insertContent(content)).run();
+}
+
 function item(target: ReferenceTarget, from: number, to: number): SlashItem {
   return {
     id: `ref:${target.key}`,
     label: target.text,
     hint: `${KIND_LABEL[target.kind]} · @${target.key}`,
     keywords: target.detail,
-    run: (editor) =>
-      editor
-        .chain()
-        .focus()
-        .insertContentAt({ from, to }, [{ type: "rawInline", attrs: { source: `@${target.key}` } }, { type: "text", text: " " }])
-        .run(),
+    run: (editor) => insertReference(editor, target.key, { from, to }),
+  };
+}
+
+/** The id of the menu's last item, "Add a source…" (a key can't start with `:`). */
+export const ADD_SOURCE_ID = "ref::add-source";
+
+/** "Add a source…": take out the typed `@query` and ask the host for a new source. */
+function addSourceItem(query: string, from: number, to: number, addSource: (query: string) => void): SlashItem {
+  return {
+    id: ADD_SOURCE_ID,
+    label: "Add a source…",
+    hint: "New · BibTeX or DOI",
+    keywords: "",
+    run: (editor) => {
+      editor.chain().focus().deleteRange({ from, to }).run();
+      addSource(query);
+    },
   };
 }
 
 /** Options of the reference menu extension. */
-export type ReferenceMenuOptions = TriggerMenuOptions;
+export interface ReferenceMenuOptions extends TriggerMenuOptions {
+  /**
+   * Offer "Add a source…" after the matches. Called with the typed query
+   * once `@query` is taken out; the host adds the source and cites it with
+   * `insertReference` (or puts `@query` back when cancelled).
+   */
+  addSource?: (query: string) => void;
+}
 
 /** The reference menu as a Tiptap extension; needs `References` for the bibliography. */
 export const ReferenceMenu = Extension.create<ReferenceMenuOptions>({
   name: "mycelReferenceMenu",
   addOptions() {
-    return { onChange: () => {}, listboxId: "slash-menu" };
+    return { onChange: () => {}, listboxId: "slash-menu", addSource: undefined };
   },
   addProseMirrorPlugins() {
     const { editor, options } = this;
     return [
       // The editor's state isn't the new one yet while the menu updates: targets are read from the editor.
-      triggerMenuPlugin(referenceMenuKey, editor, options, queryAt, (found) =>
-        filterReferences(found.query, referenceTargets(editor))
+      triggerMenuPlugin(referenceMenuKey, editor, options, queryAt, (found) => {
+        const matches = filterReferences(found.query, referenceTargets(editor))
           .slice(0, LIMIT)
-          .map((t) => item(t, found.from, found.to)),
-      ),
+          .map((t) => item(t, found.from, found.to));
+        const add = options.addSource;
+        return add ? [...matches, addSourceItem(found.query, found.from, found.to, add)] : matches;
+      }),
     ];
   },
 });

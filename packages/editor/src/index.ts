@@ -15,6 +15,7 @@ export * from "./raw-kind";
 export * from "./front-matter";
 export * from "./references";
 export * from "./reference-menu";
+export * from "./bibtex";
 export * from "./trigger-menu";
 export * from "./page-links";
 export * from "./heading-look";

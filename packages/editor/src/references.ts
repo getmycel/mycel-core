@@ -58,7 +58,7 @@ function bibValue(text: string, at: number): [string, number] {
 }
 
 /** BibTeX text as plain text: braces and simple LaTeX escapes removed. */
-function plain(value: string): string {
+export function plain(value: string): string {
   return value
     .replace(/\\[`'^"~=.uvHc]\{?([A-Za-z])\}?/g, "$1")
     .replace(/\\&/g, "&")
@@ -68,7 +68,7 @@ function plain(value: string): string {
 }
 
 /** A person's family name from `Last, First` or `First Last` (a `{Group Name}` stays whole). */
-function familyName(person: string): string {
+export function familyName(person: string): string {
   const name = person.trim();
   if (/^\{.*\}$/.test(name)) return plain(name);
   if (name.includes(",")) return plain(name.slice(0, name.indexOf(",")));
@@ -86,13 +86,25 @@ function authorText(authors: string): string {
   return names.join(" & ");
 }
 
+/** One BibTeX entry as read from a file. */
+export interface BibtexEntry {
+  /** Entry type, lower case (`article`). */
+  type: string;
+  key: string;
+  /** Field values by lower-case name, as written (braces and escapes kept). */
+  fields: Map<string, string>;
+  /** Where the entry starts (`@`) and ends (after its closing brace) in the text. */
+  start: number;
+  end: number;
+}
+
 /**
- * The entries of a BibTeX file as citation targets, with author–year text
- * (`Westerman et al., 2014`). Not a full BibTeX parser: `@string` macros and
- * concatenation are ignored, which only affects the shown text.
+ * The entries of BibTeX text with their raw field values. Not a full BibTeX
+ * parser: `@string`, `@comment` and `@preamble` are skipped, and macros and
+ * concatenation aren't resolved.
  */
-export function parseBibtex(text: string): ReferenceTarget[] {
-  const targets: ReferenceTarget[] = [];
+export function bibtexEntries(text: string): BibtexEntry[] {
+  const entries: BibtexEntry[] = [];
   const entry = /@([A-Za-z]+)\s*[{(]\s*([^,\s]+)\s*,/g;
   for (let match = entry.exec(text); match; match = entry.exec(text)) {
     const type = match[1].toLowerCase();
@@ -109,13 +121,26 @@ export function parseBibtex(text: string): ReferenceTarget[] {
       if (!comma) break;
       i += comma[0].length;
     }
+    const close = /^\s*[})]/.exec(text.slice(i));
+    if (close) i += close[0].length;
     entry.lastIndex = Math.max(entry.lastIndex, i);
-    const who = authorText(fields.get("author") ?? fields.get("editor") ?? "") || plain(fields.get("organization") ?? fields.get("title") ?? match[2]);
+    entries.push({ type, key: match[2], fields, start: match.index, end: i });
+  }
+  return entries;
+}
+
+/**
+ * The entries of a BibTeX file as citation targets, with author–year text
+ * (`Westerman et al., 2014`). `@string` macros and concatenation are
+ * ignored, which only affects the shown text.
+ */
+export function parseBibtex(text: string): ReferenceTarget[] {
+  return bibtexEntries(text).map(({ key, fields }) => {
+    const who = authorText(fields.get("author") ?? fields.get("editor") ?? "") || plain(fields.get("organization") ?? fields.get("title") ?? key);
     const year = (fields.get("year") ?? fields.get("date") ?? "").match(/\d{4}/)?.[0] ?? "n.d.";
     const title = plain(fields.get("title") ?? "");
-    targets.push({ key: match[2], kind: "citation", text: `${who}, ${year}`, detail: title });
-  }
-  return targets;
+    return { key, kind: "citation", text: `${who}, ${year}`, detail: title };
+  });
 }
 
 // ---- Labels -----------------------------------------------------------------------
