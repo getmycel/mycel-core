@@ -25,8 +25,8 @@ use crate::{Engine, Request};
 pub(crate) const BUILTIN: &[(&str, &[(&str, &str)])] = &[(
     "@mycel/github-card:0.1.0",
     &[
-        ("/typst.toml", include_str!("../plugins/github-card/typst.toml")),
-        ("/lib.typ", include_str!("../plugins/github-card/lib.typ")),
+        ("/typst.toml", include_str!("../../../plugins/github-card/typst.toml")),
+        ("/lib.typ", include_str!("../../../plugins/github-card/lib.typ")),
     ],
 )];
 

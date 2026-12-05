@@ -28,8 +28,8 @@ use crate::MycelWorld;
 pub static SDK_SPEC: LazyLock<PackageSpec> =
     LazyLock::new(|| "@mycel/sdk:0.1.0".parse().expect("valid sdk spec"));
 
-const TYPST_TOML: &str = include_str!("../sdk/typst.toml");
-const LIB_TYP: &str = include_str!("../sdk/lib.typ");
+const TYPST_TOML: &str = include_str!("../../../sdk/typst.toml");
+const LIB_TYP: &str = include_str!("../../../sdk/lib.typ");
 
 /// Something compilation needed but the world did not have.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
