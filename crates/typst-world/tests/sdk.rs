@@ -233,6 +233,28 @@ fn github_card_should_be_fetched_like_a_package_then_fetch_the_repo() {
 }
 
 #[test]
+fn github_card_should_show_githubs_message_when_rate_limited() {
+    let mut engine = Engine::new();
+    engine.world.set_main("#import \"@mycel/github-card:0.1.0\": repo-card\n#repo-card(\"typst/typst\")");
+    add_github_card(&mut engine);
+    let (kind, key, _) = resource_request(&engine.compile().requests);
+
+    engine.world.resolve_resource(
+        &kind,
+        &key,
+        ResourceResponse::Ok {
+            code: 403,
+            content_type: "application/json".into(),
+            body: br#"{"message":"API rate limit exceeded"}"#.to_vec(),
+        },
+    );
+    let out = engine.compile();
+
+    // Before, `res.json.full_name` failed and the whole page stopped rendering.
+    assert!(out.ok, "a failed request is no compile error: {:?}", out.diagnostics);
+}
+
+#[test]
 fn plugin_manifest_should_ask_for_the_package_then_describe_it() {
     let mut engine = Engine::new();
     let missing = engine.plugin_manifest(GITHUB_CARD).expect("asks for the package");
