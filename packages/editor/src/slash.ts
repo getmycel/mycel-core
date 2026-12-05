@@ -79,6 +79,11 @@ export interface TemplateAttr {
   preamble?: string[];
   /** How many `preamble` statements come before the template's import. */
   importAt?: number;
+  /**
+   * For a closure show rule (`#show: doc => conf(.., doc)`), its parameter
+   * and the body's index among `args`.
+   */
+  closure?: { param: string; at: number };
 }
 
 /**
@@ -98,6 +103,30 @@ export function templateWithImport(template: TemplateAttr, name: string): Templa
 /** What a `#show:` rule or a call names to reach the template function: `ieee`, or `t.ieee` through a module. */
 export function templateCallee(template: Pick<TemplateAttr, "module" | "name">, name = template.name): string {
   return template.module ? `${template.module}.${name}` : name;
+}
+
+/**
+ * `template` with new `args`. For a closure show rule, the body keeps its
+ * place: after the same positional arguments, or last if it was last (the
+ * options form keeps positional arguments first and re-adds named ones).
+ */
+export function templateWithArgs(template: TemplateAttr, args: TemplateAttr["args"]): TemplateAttr {
+  const closure = template.closure;
+  if (!closure) return { ...template, args };
+  const old = template.args;
+  let at = args.length;
+  if (closure.at < old.length) {
+    let positional = old.slice(0, closure.at).filter((arg) => !arg.name).length;
+    at = 0;
+    while (positional > 0 && at < args.length) if (!args[at++]?.name) positional--;
+  }
+  return { ...template, args, closure: { ...closure, at } };
+}
+
+/** The template's `#show:` rule in short: `ieee.with(..)`, or `doc => ieee(..)` for a closure. */
+export function templateShowLabel(template: TemplateAttr): string {
+  const callee = templateCallee(template);
+  return template.closure ? `${template.closure.param} => ${callee}(..)` : `${callee}.with(..)`;
 }
 
 /**

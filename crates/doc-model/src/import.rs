@@ -8,7 +8,7 @@ use serde_json::Value;
 use typst_syntax::ast::{self, AstNode};
 use typst_syntax::{SyntaxKind, SyntaxNode};
 
-use crate::model::{FnArg, Mark, Node, Template, kind, mark};
+use crate::model::{Closure, FnArg, Mark, Node, Template, kind, mark};
 
 /// Parse Typst source into a `doc` node.
 ///
@@ -169,14 +169,17 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
         args: show.args,
         preamble,
         import_at,
+        closure: show.closure,
     };
     Some(TemplateHeader { template, rest })
 }
 
-/// A `#show: name` or `#show: name.with(..)` rule.
+/// A `#show: name`, `#show: name.with(..)` or `#show: doc => name(.., doc)`
+/// rule.
 struct TemplateShow {
     name: String,
     args: Vec<FnArg>,
+    closure: Option<Closure>,
 }
 
 /// The template function and arguments of a `#show:` everything-rule.
@@ -184,17 +187,51 @@ fn template_show(show: ast::ShowRule<'_>) -> Option<TemplateShow> {
     if show.selector().is_some() {
         return None;
     }
-    let (name, args) = match show.transform() {
+    let (name, args, closure) = match show.transform() {
         ast::Expr::FuncCall(call) => {
             let ast::Expr::FieldAccess(access) = call.callee() else { return None };
             if access.field().get() != "with" {
                 return None;
             }
-            (ident_path(access.target())?, fn_args(call.args())?.0)
+            (ident_path(access.target())?, fn_args(call.args())?.0, None)
         }
-        transform => (ident_path(transform)?, Vec::new()),
+        ast::Expr::Closure(closure) => {
+            let (name, args, closure) = template_closure(closure)?;
+            (name, args, Some(closure))
+        }
+        transform => (ident_path(transform)?, Vec::new(), None),
     };
-    Some(TemplateShow { name, args })
+    Some(TemplateShow { name, args, closure })
+}
+
+/// `doc => name(.., doc, ..)`: one plain parameter, passed once, as a
+/// positional argument of a call to the template function. Its other
+/// arguments are the template's; the body's place among them is kept.
+fn template_closure(closure: ast::Closure<'_>) -> Option<(String, Vec<FnArg>, Closure)> {
+    let mut params = closure.params().children();
+    let (Some(ast::Param::Pos(ast::Pattern::Normal(ast::Expr::Ident(param)))), None) = (params.next(), params.next())
+    else {
+        return None;
+    };
+    let param = param.get().to_string();
+    let ast::Expr::FuncCall(call) = closure.body() else { return None };
+    let name = ident_path(call.callee())?;
+    if name.split('.').next() == Some(param.as_str()) {
+        return None;
+    }
+    let (mut args, trailing) = fn_args(call.args())?;
+    if !trailing.is_empty() || ident_uses(call.args().to_untyped(), &param) != 1 {
+        return None;
+    }
+    let at = args.iter().position(|arg| arg.name.is_none() && arg.value == param)?;
+    args.remove(at);
+    Some((name, args, Closure { param, at }))
+}
+
+/// How often identifier `name` appears in `node` (in code or math).
+fn ident_uses(node: &SyntaxNode, name: &str) -> usize {
+    let own = usize::from(matches!(node.kind(), SyntaxKind::Ident | SyntaxKind::MathIdent) && src(node) == name);
+    own + node.children().map(|child| ident_uses(child, name)).sum::<usize>()
 }
 
 /// `a` or `a.b.c` for an identifier or a chain of field accesses on one.

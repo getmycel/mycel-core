@@ -111,6 +111,7 @@ fn serializer_should_emit_template_header() {
         args: vec![FnArg { name: Some("title".into()), value: "[A paper]".into() }],
         preamble: Vec::new(),
         import_at: 0,
+        closure: None,
     };
     d.attrs.insert("template".into(), serde_json::to_value(&template).unwrap());
     assert_eq!(
@@ -582,4 +583,64 @@ fn importer_should_not_resolve_a_path_through_a_wildcard_import() {
     let source = "#import \"@preview/polylux:0.4.0\": *\n#show: hm.setup\n\nBody\n";
     let d = mycel_doc_model::from_typst(source);
     assert!(template_of(&d).is_none());
+}
+
+#[test]
+fn importer_should_read_a_closure_show_rule_as_the_template() {
+    let source = "#import \"@preview/exm:0.1.0\": *\n#show: doc => exam(\n  doc,\n  title: [T],\n)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let template = template_of(&d).expect("a template header");
+    assert_eq!(template.name, "exam");
+    assert_eq!(template.args, vec![FnArg { name: Some("title".into()), value: "[T]".into() }]);
+    assert_eq!(template.closure, Some(mycel_doc_model::Closure { param: "doc".into(), at: 0 }));
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn closure_template_should_keep_the_body_last_and_take_new_arguments_before_it() {
+    let source = "#import \"tpl.typ\" as t\n#show: it => t.conf(it)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    let mut template = template_of(&d).expect("a template header");
+    assert_eq!((template.module.as_deref(), template.name.as_str()), (Some("t"), "conf"));
+    assert_eq!(typ(&d), source);
+    // The options form adds an argument: the body stays last.
+    template.args.push(FnArg { name: Some("title".into()), value: "[T]".into() });
+    template.closure = Some(mycel_doc_model::Closure { param: "it".into(), at: 1 });
+    let mut edited = d;
+    edited.attrs.insert("template".into(), serde_json::to_value(&template).expect("json"));
+    assert!(typ(&edited).starts_with("#import \"tpl.typ\" as t\n#show: it => t.conf(\n  title: [T],\n  it,\n)\n"));
+}
+
+#[test]
+fn importer_should_not_read_a_closure_that_uses_its_body_twice_or_not_plainly() {
+    for show in [
+        "doc => conf(doc, extra: doc)",
+        "doc => conf(title: [#doc])",
+        "doc => conf(doc)[more]",
+        "(doc, x) => conf(doc)",
+        "doc => doc.conf(doc)",
+        "doc => { conf(doc) }",
+    ] {
+        let source = format!("#import \"@preview/x:0.1.0\": conf\n#show: {show}\n\nBody\n");
+        let d = mycel_doc_model::from_typst(&source);
+        assert!(template_of(&d).is_none(), "{show}");
+        assert_eq!(typ(&d), source, "{show}");
+    }
+}
+
+#[test]
+fn closure_template_should_render_like_the_source() {
+    let mut engine = mycel_world::Engine::new();
+    engine.world.set_file("/tpl.typ", b"#let conf(title: none, doc) = { set text(fill: blue); title; doc }".to_vec()).expect("file");
+    let source = "#import \"tpl.typ\": conf\n#show: body => conf(title: [T], body)\n\nBody\n";
+    let d = mycel_doc_model::from_typst(source);
+    assert!(template_of(&d).is_some_and(|t| t.closure.is_some()));
+    let once = typ(&d);
+    assert_eq!(once, "#import \"tpl.typ\": conf\n#show: body => conf(\n  title: [T],\n  body,\n)\n\nBody\n");
+    engine.world.set_main(source);
+    let original = engine.compile();
+    engine.world.set_main(&once);
+    let again = engine.compile();
+    assert!(original.ok && again.ok, "{:?}", again.diagnostics);
+    assert_eq!(again.pages, original.pages);
 }

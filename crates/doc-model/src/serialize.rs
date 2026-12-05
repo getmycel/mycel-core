@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{FnArg, Mark, Node, Template, kind, mark};
+use crate::model::{Closure, FnArg, Mark, Node, Template, kind, mark};
 
 /// The result of [`to_typst`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -155,6 +155,27 @@ impl Writer {
         self.newline();
     }
 
+    /// `#show: doc => conf(.., doc, ..)`: the body goes back where it was
+    /// among the arguments, one argument per line as with `.with(..)`.
+    fn closure_show(&mut self, function: &str, args: &[FnArg], closure: &Closure) {
+        let param = &closure.param;
+        if args.is_empty() {
+            self.code(&format!("#show: {param} => {function}({param})"));
+            return;
+        }
+        let at = closure.at.min(args.len());
+        let body = FnArg { name: None, value: param.clone() };
+        self.code(&format!("#show: {param} => {function}("));
+        self.indent += 2;
+        for arg in args[..at].iter().chain(std::iter::once(&body)).chain(&args[at..]) {
+            self.newline();
+            self.code(&format!("{},", format_arg(arg)));
+        }
+        self.indent -= 2;
+        self.newline();
+        self.code(")");
+    }
+
     fn template(&mut self, t: &Template) {
         let package = typst_str(&t.package);
         let (import, function) = match &t.module {
@@ -182,7 +203,9 @@ impl Writer {
         for line in &t.preamble[import_at..] {
             self.preamble_line(line);
         }
-        if t.args.is_empty() {
+        if let Some(closure) = &t.closure {
+            self.closure_show(&function, &t.args, closure);
+        } else if t.args.is_empty() {
             self.code(&format!("#show: {function}"));
         } else {
             self.code(&format!("#show: {function}.with("));

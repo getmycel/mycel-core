@@ -1,6 +1,6 @@
 /** Slash menu filtering (the plugin itself is covered by the web smoke test). */
 import { describe, expect, test } from "bun:test";
-import { SLASH_ITEMS, type TemplateAttr, filterSlashItems, pluginCallSource, pluginCommandItem, templateCallee, templateFunctionItem, templateWithImport } from "../src/slash";
+import { SLASH_ITEMS, type TemplateAttr, filterSlashItems, pluginCallSource, pluginCommandItem, templateCallee, templateFunctionItem, templateShowLabel, templateWithArgs, templateWithImport } from "../src/slash";
 
 const ids = (query: string) => filterSlashItems(query).map((item) => item.id);
 
@@ -94,5 +94,40 @@ describe("plugin commands", () => {
   test("should_be_found_by_the_command_name", () => {
     const item = pluginCommandItem("@mycel/github-card:0.1.0", repoCard);
     expect(filterSlashItems("github", [item]).map((i) => i.label)).toEqual(["GitHub repo card"]);
+  });
+});
+
+describe("closure templates", () => {
+  const title = { name: "title", value: "[T]" };
+  const author = { name: "author", value: '"A"' };
+  const closure = (args: TemplateAttr["args"], at: number): TemplateAttr => ({
+    package: "@preview/exm:0.1.0",
+    items: ["*"],
+    name: "exam",
+    args,
+    closure: { param: "doc", at },
+  });
+
+  test("should_keep_the_body_last_when_it_was_last", () => {
+    expect(templateWithArgs(closure([title], 1), [title, author]).closure).toEqual({ param: "doc", at: 2 });
+    expect(templateWithArgs(closure([], 0), [title]).closure).toEqual({ param: "doc", at: 1 });
+  });
+
+  test("should_keep_the_body_after_the_same_positional_arguments", () => {
+    const pos = { value: "1" };
+    // exam(doc, title: [T]) → the body stays first.
+    expect(templateWithArgs(closure([title], 0), [title, author]).closure?.at).toBe(0);
+    // conf(1, doc, title: [T]) → after the positional one.
+    expect(templateWithArgs(closure([pos, title], 1), [pos, author, title]).closure?.at).toBe(1);
+  });
+
+  test("should_leave_args_alone_without_a_closure", () => {
+    const template: TemplateAttr = { package: "@x", items: ["conf"], name: "conf", args: [] };
+    expect(templateWithArgs(template, [title])).toEqual({ ...template, args: [title] });
+  });
+
+  test("should_label_the_show_rule_by_its_form", () => {
+    expect(templateShowLabel(closure([], 0))).toBe("doc => exam(..)");
+    expect(templateShowLabel({ package: "@x", items: [], module: "t", name: "conf", args: [] })).toBe("t.conf.with(..)");
   });
 });

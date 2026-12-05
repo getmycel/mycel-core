@@ -140,6 +140,22 @@ pub struct Template {
     /// How many `preamble` statements come before the template's import.
     #[serde(default, rename = "importAt", skip_serializing_if = "is_zero")]
     pub import_at: usize,
+    /// For a show rule written as a closure (`#show: doc => conf(.., doc)`),
+    /// its parameter and where the body goes among `args`. `None` for
+    /// `#show: conf.with(..)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closure: Option<Closure>,
+}
+
+/// The closure of `#show: doc => conf(title: [..], doc)`: the template
+/// function is called with the body as one positional argument.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Closure {
+    /// The parameter name, e.g. `doc` or `it`.
+    pub param: String,
+    /// The body's index in the call's arguments: 0 puts it first,
+    /// `args.len()` last. Clamped when arguments were removed.
+    pub at: usize,
 }
 
 /// For `skip_serializing_if`.

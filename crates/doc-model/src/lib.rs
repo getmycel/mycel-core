@@ -19,5 +19,5 @@ mod serialize;
 
 pub use highlight::highlight_html;
 pub use import::from_typst;
-pub use model::{FnArg, Mark, Node, Template, kind, mark};
+pub use model::{Closure, FnArg, Mark, Node, Template, kind, mark};
 pub use serialize::{BlockSpan, SerializeError, Serialized, to_typst};
