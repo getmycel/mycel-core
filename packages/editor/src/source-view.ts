@@ -14,7 +14,7 @@
  */
 import { type Editor, Extension, type NodeViewRenderer, type NodeViewRendererProps } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import type { Decoration } from "@tiptap/pm/view";
 import { type RenderCrop, blockRenderOf, cropsKey, showRender } from "./block-render";
 import type { RawDisplay } from "./raw-kind";
@@ -223,10 +223,9 @@ class SourceView {
     }
     this.field = field;
     this.original = this.source;
-    // A block's rendering stays above the source while it is edited.
-    const keepRender = !this.options.inline && Boolean(this.source && this.crops);
-    this.button.hidden = !keepRender;
-    this.button.tabIndex = keepRender ? -1 : 0;
+    // The source takes the block's place while it is edited (no second block below the render).
+    this.button.hidden = true;
+    this.button.tabIndex = -1;
     this.dom.classList.toggle("is-editing", true);
     this.fieldBox = withHighlight(field, this.props.editor, this.options.attr === "src", this.options.inline);
     this.dom.append(this.fieldBox);
@@ -249,7 +248,10 @@ class SourceView {
 
   private onKey(event: KeyboardEvent) {
     const field = event.currentTarget;
-    if (event.key === "Escape") {
+    if ((event.key === "Backspace" || event.key === "Delete") && field instanceof HTMLTextAreaElement && field.value === "") {
+      event.preventDefault();
+      this.remove(event.key === "Backspace" ? -1 : 1);
+    } else if (event.key === "Escape") {
       event.preventDefault();
       this.close("cancel");
     } else if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !this.options.inline) {
@@ -265,6 +267,34 @@ class SourceView {
       if (event.isComposing || event.keyCode === 229) return;
       this.close("finish");
     }
+  }
+
+  /**
+   * Backspace or Delete in an empty field: removes the node and puts the
+   * caret where the key points (the end of what came before for Backspace,
+   * the start of what follows for Delete). A block that was the document's
+   * only content leaves an empty paragraph.
+   */
+  private remove(direction: -1 | 1) {
+    const field = this.field;
+    if (!field) return;
+    clearTimeout(this.liveTimer);
+    this.liveTimer = undefined;
+    this.field = undefined;
+    (this.fieldBox ?? field).remove();
+    this.fieldBox = undefined;
+    const { editor } = this.props;
+    const pos = this.props.getPos();
+    if (typeof pos !== "number") return;
+    const tr = editor.state.tr.delete(pos, pos + this.node.nodeSize);
+    if (!this.options.inline && tr.doc.content.size === 0) {
+      const paragraph = editor.schema.nodes.paragraph?.create();
+      if (paragraph) tr.insert(0, paragraph);
+    }
+    const at = Math.min(pos, tr.doc.content.size);
+    tr.setSelection(this.options.inline ? TextSelection.create(tr.doc, at) : Selection.near(tr.doc.resolve(at), direction));
+    editor.view.dispatch(tr.scrollIntoView());
+    editor.view.focus();
   }
 
   /**
@@ -330,12 +360,10 @@ class SourceView {
     this.crops = crops;
     this.reference = reference;
     if (!this.field && changed) this.render();
-    // While editing, the rendering above the source follows the live updates.
+    // While editing, the hidden rendering follows the live updates, so closing shows the latest.
     else if (this.field && cropsChanged && crops && !this.options.inline) {
       showRender(this.button, crops);
       this.button.classList.add("has-render");
-      this.button.hidden = false;
-      this.button.tabIndex = -1;
     }
     return true;
   }
