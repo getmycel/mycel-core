@@ -55,7 +55,7 @@ pub use engine::{
 };
 pub use regions::{EditorRegions, PageRect, PlainPage, RangeText, TextStyle};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
-pub use plugin::{Command, CommandArg, Permissions, PluginError, PluginManifest, builtin_plugins};
+pub use plugin::{Command, CommandArg, Permissions, PluginError, PluginManifest};
 pub use template::{TemplateChoice, TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};
 
@@ -184,13 +184,6 @@ impl MycelWorld {
             world.add_font(data.to_vec());
         }
 
-        // Built-in plugins (`@mycel/github-card`, …) are always installed.
-        for (spec, files) in plugin::BUILTIN {
-            for (path, text) in *files {
-                #[expect(clippy::expect_used, reason = "built-in specs and paths are valid constants (tested)")]
-                world.add_package_file(spec, path, text.as_bytes().to_vec()).expect("valid built-in plugin");
-            }
-        }
 
         world.set_context("page.json", b"{}".to_vec());
         world.set_context("user.json", b"{}".to_vec());

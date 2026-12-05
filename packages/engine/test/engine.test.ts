@@ -22,6 +22,8 @@ import {
   typstToBlocks,
   highlightTypst,
   withHostAllowlist,
+  withPluginCatalog,
+  catalogPlugins,
 } from "../src/index";
 
 const fontsDir = join(import.meta.dir, "../fonts");
@@ -546,12 +548,38 @@ describe("highlightTypst", () => {
 });
 
 describe("plugins", () => {
-  test("the built-in GitHub card describes its permissions and command", async () => {
-    const engine = engineWithFonts(fakeFetcher());
-    expect(await engine.builtinPlugins()).toEqual(["@mycel/github-card:0.1.0"]);
-    const manifest = await engine.pluginManifest("@mycel/github-card:0.1.0");
-    expect(manifest.permissions.http).toEqual(["api.github.com"]);
-    expect(manifest.commands[0]).toMatchObject({ name: "github", call: "repo-card" });
+  test("Mycel's GitHub card comes from the plugin catalog and describes its permissions and command", async () => {
+    const pluginDir = join(import.meta.dir, "../../../plugins/github-card");
+    const archive = tarGz({
+      "typst.toml": readFileSync(join(pluginDir, "typst.toml"), "utf8"),
+      "lib.typ": readFileSync(join(pluginDir, "lib.typ"), "utf8"),
+    });
+    const fetched: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      const href = String(url);
+      fetched.push(href);
+      if (href === "https://app.test/plugins/index.json") return Response.json({ plugins: ["@mycel/github-card:0.1.0", "@mycel/sdk:0.1.0", 7] });
+      if (href === "https://app.test/plugins/github-card-0.1.0.tar.gz") return new Response(archive.slice());
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    try {
+      // The SDK is built in, never a catalog plugin.
+      expect(await catalogPlugins("https://app.test/plugins")).toEqual(["@mycel/github-card:0.1.0"]);
+      const inner = fakeFetcher();
+      const engine = engineWithFonts(withPluginCatalog(inner, "https://app.test/plugins/"));
+      const manifest = await engine.pluginManifest("@mycel/github-card:0.1.0");
+      expect(fetched).toContain("https://app.test/plugins/github-card-0.1.0.tar.gz");
+      expect(inner.calls).toEqual([]);
+      await expect(withPluginCatalog(inner, "https://app.test/plugins/").package("@mycel/nope:1.0.0")).rejects.toThrow("isn't one of the plugins");
+      // Other packages still go to the inner fetcher.
+      await expect(withPluginCatalog(inner, "https://app.test/plugins/").package("@preview/x:1.0.0")).rejects.toThrow("no network");
+      expect(inner.calls).toEqual(["@preview/x:1.0.0"]);
+      expect(manifest.permissions.http).toEqual(["api.github.com"]);
+      expect(manifest.commands[0]).toMatchObject({ name: "github", call: "repo-card" });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 
   test("a package without [tool.mycel] is fetched, then refused as a plugin", async () => {

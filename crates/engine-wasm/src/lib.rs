@@ -289,15 +289,6 @@ pub fn typst_to_blocks(source: &str) -> Result<String, JsError> {
     serde_json::to_string(&mycel_doc_model::from_typst(source)).map_err(js_error)
 }
 
-/// The specs of the plugins built into the engine (always installed), as a JSON array.
-///
-/// # Errors
-/// Fails only if the list cannot be encoded as JSON.
-#[wasm_bindgen(js_name = builtinPlugins)]
-pub fn builtin_plugins() -> Result<String, JsError> {
-    serde_json::to_string(&mycel_world::builtin_plugins()).map_err(js_error)
-}
-
 /// Typst `source` as highlighted HTML (`<code>` with `typ-…` spans); `math`
 /// reads it as the inside of an equation.
 #[wasm_bindgen(js_name = highlightTypst)]

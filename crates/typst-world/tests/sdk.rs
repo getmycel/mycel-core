@@ -191,16 +191,35 @@ fn recompile_is_incremental() {
     assert!(warm < cold, "warm {warm:?} should beat cold {cold:?}");
 }
 
+/// Mycel's GitHub card plugin, as the app's plugin catalog serves it.
+const GITHUB_CARD: &str = "@mycel/github-card:0.1.0";
+
+fn add_github_card(engine: &mut Engine) {
+    for (path, text) in [
+        ("/typst.toml", include_str!("../../../plugins/github-card/typst.toml")),
+        ("/lib.typ", include_str!("../../../plugins/github-card/lib.typ")),
+    ] {
+        engine.world.add_package_file(GITHUB_CARD, path, text.as_bytes().to_vec()).expect("valid package file");
+    }
+}
+
 #[test]
-fn builtin_github_card_should_fetch_the_repo_and_render() {
+fn github_card_should_be_fetched_like_a_package_then_fetch_the_repo() {
     let mut engine = Engine::new();
     engine.world.set_main("#import \"@mycel/github-card:0.1.0\": repo-card\n#repo-card(\"typst/typst\")");
 
-    // The plugin is built in: no package request, only the GitHub API call.
+    // Plugins aren't built in: the host fetches the package first.
     let first = engine.compile();
-    assert!(first.ok, "{:?}", first.diagnostics);
-    assert!(!first.requests.iter().any(|r| matches!(r, Request::Package { .. })), "{:?}", first.requests);
-    let (kind, key, descriptor) = resource_request(&first.requests);
+    assert!(
+        first.requests.contains(&Request::Package { spec: GITHUB_CARD.to_owned() }),
+        "{:?}",
+        first.requests
+    );
+    add_github_card(&mut engine);
+
+    let second = engine.compile();
+    assert!(second.ok, "{:?}", second.diagnostics);
+    let (kind, key, descriptor) = resource_request(&second.requests);
     assert_eq!(descriptor["url"], "https://api.github.com/repos/typst/typst");
 
     engine.world.resolve_resource(
@@ -208,19 +227,22 @@ fn builtin_github_card_should_fetch_the_repo_and_render() {
         &key,
         ok_json(r#"{"full_name":"typst/typst","description":null,"stargazers_count":7}"#),
     );
-    let second = engine.compile();
-    assert!(second.ok, "{:?}", second.diagnostics);
-    assert_eq!(second.requests, []);
+    let third = engine.compile();
+    assert!(third.ok, "{:?}", third.diagnostics);
+    assert_eq!(third.requests, []);
 }
 
 #[test]
-fn plugin_manifest_should_describe_the_builtin_github_card() {
-    let engine = Engine::new();
-    let manifest = engine.plugin_manifest("@mycel/github-card:0.1.0").expect("a plugin");
+fn plugin_manifest_should_ask_for_the_package_then_describe_it() {
+    let mut engine = Engine::new();
+    let missing = engine.plugin_manifest(GITHUB_CARD).expect("asks for the package");
+    assert_eq!(missing.requests, [Request::Package { spec: GITHUB_CARD.to_owned() }]);
+
+    add_github_card(&mut engine);
+    let manifest = engine.plugin_manifest(GITHUB_CARD).expect("a plugin");
     assert_eq!(manifest.permissions.http, ["api.github.com"]);
     assert_eq!(manifest.commands[0].label, "GitHub repo card");
     assert_eq!(manifest.requests, []);
-    assert_eq!(mycel_world::builtin_plugins(), ["@mycel/github-card:0.1.0"]);
 }
 
 #[test]

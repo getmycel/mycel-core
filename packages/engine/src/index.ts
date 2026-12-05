@@ -10,7 +10,6 @@ import init, {
   blocksToTypst as wasmBlocksToTypst,
   typstToBlocks as wasmTypstToBlocks,
   highlightTypst as wasmHighlightTypst,
-  builtinPlugins as wasmBuiltinPlugins,
 } from "../pkg/mycel_engine_wasm.js";
 
 export type Severity = "error" | "warning";
@@ -502,8 +501,6 @@ export interface EngineCore {
   packageFunctions(spec: string): Promise<{ functions: FunctionInfo[]; requests: Request[] }>;
   /** The `[tool.mycel]` manifest of `spec`; while `requests` isn't empty, fetch them and ask again. */
   pluginManifest(spec: string): Promise<PluginManifest & { requests: Request[] }>;
-  /** The plugins built into the engine (always installed). */
-  builtinPlugins(): Promise<string[]>;
   templateStarter(
     spec: string,
     entrypoint?: string,
@@ -550,7 +547,6 @@ export function wasmCore(): EngineCore {
     texts: async (path, ranges) => JSON.parse(inner.texts(path, JSON.stringify(ranges))),
     packageFunctions: async (spec) => JSON.parse(inner.packageFunctions(spec)),
     pluginManifest: async (spec) => JSON.parse(inner.pluginManifest(spec)),
-    builtinPlugins: async () => JSON.parse(wasmBuiltinPlugins()),
     templateStarter: async (spec, entrypoint) => JSON.parse(inner.templateStarter(spec, entrypoint)),
     templateFile: async (spec, path) => inner.templateFile(spec, path),
     pdf: async () => inner.pdf(),
@@ -713,11 +709,6 @@ export class MycelEngine {
     const { requests, ...manifest } = await this.settle(() => this.core.pluginManifest(spec));
     unresolvedError(`package ${spec}`, requests);
     return manifest;
-  }
-
-  /** The plugins built into the engine (always installed). */
-  builtinPlugins(): Promise<string[]> {
-    return this.core.builtinPlugins();
   }
 
   /**
@@ -891,6 +882,52 @@ export function withFontStore(inner: Fetcher, base: string): Fetcher {
       );
     },
   };
+}
+
+/** `@mycel/<name>:<version>` for one of Mycel's plugins (not the built-in `@mycel/sdk`), else `undefined`. */
+function catalogPlugin(spec: string): { name: string; version: string } | undefined {
+  const match = /^@mycel\/([^/:]+):([^/]+)$/.exec(spec);
+  return match && match[1] !== "sdk" ? { name: match[1], version: match[2] } : undefined;
+}
+
+/**
+ * Add Mycel's plugin catalog to a fetcher: `@mycel/<name>:<version>`
+ * packages (other than `@mycel/sdk`, which the engine has built in) come
+ * from `base`, which serves `<name>-<version>.tar.gz` and an `index.json`
+ * listing them (`catalogPlugins`). The app serves one at `/plugins/`.
+ */
+export function withPluginCatalog(inner: Fetcher, base: string): Fetcher {
+  const root = base.endsWith("/") ? base : `${base}/`;
+  return {
+    ...inner,
+    async package(spec) {
+      const plugin = catalogPlugin(spec);
+      if (!plugin) return inner.package(spec);
+      const url = `${root}${encodeURIComponent(plugin.name)}-${encodeURIComponent(plugin.version)}.tar.gz`;
+      let response: Response;
+      try {
+        response = await fetchWithRetry(url);
+      } catch (error) {
+        throw new Error(`plugin ${spec} couldn't be loaded: ${String(error)}`);
+      }
+      if (response.status === 404) throw new Error(`${spec} isn't one of the plugins that come with Mycel`);
+      if (!response.ok) throw new Error(`plugin ${spec}: HTTP ${response.status}`);
+      return new Uint8Array(await response.arrayBuffer());
+    },
+  };
+}
+
+/** The plugins in the catalog at `base` (see `withPluginCatalog`); none when it has no index. */
+export async function catalogPlugins(base: string): Promise<string[]> {
+  const root = base.endsWith("/") ? base : `${base}/`;
+  try {
+    const response = await fetch(`${root}index.json`);
+    if (!response.ok) return [];
+    const index = (await response.json()) as { plugins?: unknown };
+    return Array.isArray(index.plugins) ? index.plugins.filter((s): s is string => typeof s === "string" && !!catalogPlugin(s)) : [];
+  } catch {
+    return [];
+  }
 }
 
 /**

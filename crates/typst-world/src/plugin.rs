@@ -13,28 +13,15 @@
 //! args = [{ name = "repo", type = "string", positional = true, placeholder = "typst/typst" }]
 //! ```
 //!
-//! Built-in plugins ship inside the engine under the `@mycel` namespace (like
-//! `@mycel/sdk`) and are loaded into every [`crate::MycelWorld`].
+//! The engine has none built in: a plugin is fetched like any package
+//! (Mycel's own, `@mycel/<name>`, from the app's plugin catalog; see the
+//! repository's `plugins/`). Only `@mycel/sdk`, the API plugins call, is
+//! built in.
 
 use serde::{Deserialize, Serialize};
 use typst::syntax::package::{PackageManifest, PackageSpec};
 
 use crate::{Engine, Request};
-
-/// The plugins built into the engine: their spec and files.
-pub(crate) const BUILTIN: &[(&str, &[(&str, &str)])] = &[(
-    "@mycel/github-card:0.1.0",
-    &[
-        ("/typst.toml", include_str!("../../../plugins/github-card/typst.toml")),
-        ("/lib.typ", include_str!("../../../plugins/github-card/lib.typ")),
-    ],
-)];
-
-/// The specs of the plugins built into the engine (always installed).
-#[must_use]
-pub fn builtin_plugins() -> Vec<String> {
-    BUILTIN.iter().map(|(spec, _)| (*spec).to_owned()).collect()
-}
 
 /// What a plugin may do, from `[tool.mycel.permissions]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,10 +223,9 @@ args = [{ name = "id", positional = true }, { name = "dark", type = "bool" }]
     }
 
     #[test]
-    fn builtin_github_card_should_be_a_valid_plugin() {
-        let (spec, files) = super::BUILTIN[0];
-        let toml = files.iter().find(|(path, _)| *path == "/typst.toml").unwrap().1;
-        let manifest = parse_manifest(spec, toml).unwrap();
+    fn github_card_should_be_a_valid_plugin() {
+        let toml = include_str!("../../../plugins/github-card/typst.toml");
+        let manifest = parse_manifest("@mycel/github-card:0.1.0", toml).unwrap();
         assert_eq!(manifest.permissions.http, ["api.github.com"]);
         assert_eq!(manifest.commands[0].call, "repo-card");
     }
