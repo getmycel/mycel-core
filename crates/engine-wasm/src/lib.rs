@@ -150,6 +150,16 @@ impl WasmEngine {
         serde_json::to_string(&self.engine.regions(path, &ranges, pad)).unwrap_or_else(|_| "[]".to_owned())
     }
 
+    /// Like `regions`, for the editor's crops: a JSON `{ rects, pages }`,
+    /// where `pages` holds `{ page, svg }` for pages to crop from instead of
+    /// the preview's (without the boxes around cropped blocks).
+    #[wasm_bindgen(js_name = editorRegions)]
+    pub fn editor_regions(&self, path: &str, ranges: &str, pad: f64) -> String {
+        let ranges: Vec<(usize, usize)> = serde_json::from_str(ranges).unwrap_or_default();
+        serde_json::to_string(&self.engine.editor_regions(path, &ranges, pad))
+            .unwrap_or_else(|_| r#"{"rects":[],"pages":[]}"#.to_owned())
+    }
+
     /// The packages the last successful compile used, as a JSON array of
     /// specs (`["@preview/charged-ieee:0.1.4"]`): what a `.mycel` file bundles.
     #[wasm_bindgen(js_name = usedPackages)]

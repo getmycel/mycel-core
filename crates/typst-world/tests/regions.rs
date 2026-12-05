@@ -386,3 +386,64 @@ fn regions_should_not_give_an_include_the_title_page_a_template_draws() {
     let pages: Vec<usize> = rects[0].iter().map(|rect| rect.page).collect();
     assert_eq!(pages, vec![1]);
 }
+
+/// A theorem box like a template's: a grey fill (`#e6e6e6`) and a blue left border.
+const THM: &str = "#let thm(title, body) = block(fill: luma(230), stroke: (left: 2pt + blue), inset: 6pt)[*#title* #body]\n";
+
+fn compiled(doc: &str) -> (Engine, Vec<String>) {
+    let mut engine = Engine::new();
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    let output = engine.compile();
+    assert!(output.ok, "{:?}", output.diagnostics);
+    (engine, output.pages)
+}
+
+#[test]
+fn editor_regions_should_crop_a_block_in_a_call_s_body_from_a_page_without_the_call_s_box() {
+    let doc = format!("{THM}#thm(\"Theorem\")[Some text\n$ x^2 $\nMore text.]");
+    let (engine, pages) = compiled(&doc);
+
+    let found = engine.editor_regions("/doc.typ", &[range_of(&doc, "$ x^2 $")], 0.0);
+
+    assert_eq!(found.rects[0].len(), 1);
+    assert_eq!(found.pages.len(), 1);
+    assert!(pages[0].contains("#e6e6e6") && pages[0].contains("#0074d9"), "the preview keeps the box");
+    assert!(!found.pages[0].svg.contains("#e6e6e6"), "fill left out");
+    assert!(!found.pages[0].svg.contains("#0074d9"), "border left out");
+}
+
+#[test]
+fn editor_regions_should_keep_the_box_of_a_top_level_call() {
+    let doc = format!("{THM}#thm(\"Theorem\")[$ x^2 $]");
+    let (engine, _) = compiled(&doc);
+
+    let found = engine.editor_regions("/doc.typ", &[range_of(&doc, "#thm(\"Theorem\")[$ x^2 $]")], 0.0);
+
+    assert_eq!(found.rects[0].len(), 1);
+    assert_eq!(found.pages, []);
+}
+
+#[test]
+fn editor_regions_should_keep_a_nested_block_s_own_fill() {
+    let doc = format!("{THM}#thm(\"Theorem\")[Some text\n#box(fill: red, inset: 2pt)[$x$]\nMore text.]");
+    let (engine, _) = compiled(&doc);
+
+    let found = engine.editor_regions("/doc.typ", &[range_of(&doc, "#box(fill: red, inset: 2pt)[$x$]")], 0.0);
+
+    assert_eq!(found.pages.len(), 1);
+    assert!(found.pages[0].svg.contains("#ff4136"), "the block's own red box stays");
+    assert!(!found.pages[0].svg.contains("#e6e6e6"), "the theorem's fill goes");
+}
+
+#[test]
+fn editor_regions_should_keep_a_box_around_more_than_the_block_s_call() {
+    // A template wrapping the whole body in a filled block.
+    let doc = "#show: body => block(fill: luma(230), inset: 4pt, body)\nIntro.\n\n#strong[Bold $x$]";
+    let (engine, _) = compiled(doc);
+
+    let found = engine.editor_regions("/doc.typ", &[range_of(doc, "$x$")], 0.0);
+
+    assert_eq!(found.rects[0].len(), 1);
+    assert_eq!(found.pages, []);
+}

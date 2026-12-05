@@ -428,6 +428,27 @@ impl Engine {
         }
     }
 
+    /// [`Engine::regions`] for the editor's crops, plus the pages to crop
+    /// them from where the preview's page won't do: a block in a call's body
+    /// (`#theorem[$ x $]`) sits in the box the call draws, and the editor
+    /// shows that box itself, so its fill and border are left out of those
+    /// pages (see [`crate::EditorRegions`]).
+    pub fn editor_regions(&self, path: &str, ranges: &[(usize, usize)], pad: f64) -> crate::EditorRegions {
+        let found = self.document.as_ref().zip(
+            crate::project_id(path).ok().and_then(|id| self.document_sources.get(&id)),
+        );
+        let Some((document, source)) = found else {
+            return crate::EditorRegions { rects: vec![Vec::new(); ranges.len()], pages: Vec::new() };
+        };
+        let (rects, plain) = crate::regions::editor_regions(document.pages(), source, ranges, pad);
+        let opts = typst_svg::SvgOptions::default();
+        let pages = plain
+            .into_iter()
+            .map(|(page, plain)| crate::PlainPage { page, svg: typst_svg::svg(&plain, &opts) })
+            .collect();
+        crate::EditorRegions { rects, pages }
+    }
+
     /// The text each of `ranges` (byte ranges into the project file `path`,
     /// as it was for the last successful compile) produced in that compile's
     /// document, with the style of its main run: a citation as the

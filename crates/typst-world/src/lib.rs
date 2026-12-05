@@ -53,7 +53,7 @@ pub enum WorldError {
 pub use engine::{
     CompileOutput, Diagnostic, Engine, ExportError, HtmlOutput, Jump, PagePoint, Severity, SnippetPage,
 };
-pub use regions::{PageRect, RangeText, TextStyle};
+pub use regions::{EditorRegions, PageRect, PlainPage, RangeText, TextStyle};
 pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
 pub use plugin::{Command, CommandArg, Permissions, PluginError, PluginManifest, builtin_plugins};
 pub use template::{TemplateChoice, TemplateError, TemplateStarter};

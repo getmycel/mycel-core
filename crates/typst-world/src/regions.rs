@@ -4,7 +4,7 @@
 //! produced (a citation as the bibliography style formats it, a heading
 //! with its number).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,26 @@ pub struct PageRect {
     /// on it (a template's cover or title page), so the rectangle is the page.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+}
+
+/// [`crate::Engine::editor_regions`]: where blocks are, and the page images
+/// the editor should crop them from.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EditorRegions {
+    /// For each range, as [`crate::Engine::regions`] gives them.
+    pub rects: Vec<Vec<PageRect>>,
+    /// Pages whose crops should come from another image: the page without
+    /// the boxes the cropped blocks sit in. Other pages: the preview's image.
+    pub pages: Vec<PlainPage>,
+}
+
+/// A page's SVG for the editor's crops (see [`EditorRegions::pages`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlainPage {
+    /// Zero-based page index.
+    pub page: usize,
+    /// The page as SVG, without the boxes around cropped blocks.
+    pub svg: String,
 }
 
 /// How a run of text is set: enough to give an editor heading the same look.
@@ -340,16 +360,188 @@ pub(crate) fn regions(
     pad: f64,
 ) -> Vec<Vec<PageRect>> {
     let index = SpanIndex::new(source);
-    let setup = setup_end(source);
-    let pages: Vec<PageItems> = pages
+    rects_of(&page_items(pages, &index), source, ranges, pad)
+}
+
+/// [`regions`], plus the pages whose editor image should leave out the
+/// boxes that cropped blocks sit in (see [`backdrops`]): each such page with
+/// those shapes taken out. The preview keeps the real pages.
+pub(crate) fn editor_regions(
+    pages: &[typst_layout::Page],
+    source: &Source,
+    ranges: &[(usize, usize)],
+    pad: f64,
+) -> (Vec<Vec<PageRect>>, Vec<(usize, typst_layout::Page)>) {
+    let index = SpanIndex::new(source);
+    let items = page_items(pages, &index);
+    let rects = rects_of(&items, source, ranges, pad);
+    let mut plain = Vec::new();
+    for (number, page) in pages.iter().enumerate() {
+        let crops: Vec<(usize, usize)> = rects
+            .iter()
+            .zip(ranges)
+            .filter(|(rects, _)| rects.iter().any(|r| r.page == number && !r.whole))
+            .map(|(_, &range)| range)
+            .collect();
+        if crops.is_empty() {
+            continue;
+        }
+        let drop = backdrops(&page.frame, &items[number], &index, source, &crops);
+        if drop.is_empty() {
+            continue;
+        }
+        let mut page = page.clone();
+        strip_shapes(&mut page.frame, &drop, &mut 0);
+        plain.push((number, page));
+    }
+    (rects, plain)
+}
+
+/// The drawn items of each page (see [`collect`]) and its text columns.
+fn page_items(pages: &[typst_layout::Page], index: &SpanIndex) -> Vec<PageItems> {
+    pages
         .iter()
         .map(|page| {
             let (mut drawn, mut column) = (Vec::new(), None);
-            collect(&page.frame, Transform::identity(), &index, &mut drawn, &mut column, &mut Vec::new(), &mut Vec::new());
+            collect(&page.frame, Transform::identity(), index, &mut drawn, &mut column, &mut Vec::new(), &mut Vec::new());
             let columns = text_columns(&drawn, column);
             PageItems { drawn, column, columns, width: page.frame.width(), height: page.frame.height() }
         })
-        .collect();
+        .collect()
+}
+
+/// A shape as drawn on the page, in drawing order (see [`shapes_of`]).
+struct ShapeAt {
+    bounds: Option<Bounds>,
+    span: Span,
+    /// Which frame it is in, numbered in drawing order: a block's fill and
+    /// its border lines are in the same frame, with the same span.
+    frame: usize,
+}
+
+/// Every shape in `frame`, groups included, in drawing order: the order
+/// [`strip_shapes`] counts them in.
+fn shapes_of(frame: &Frame, ts: Transform, out: &mut Vec<ShapeAt>, frames: &mut usize) {
+    let id = *frames;
+    *frames += 1;
+    for (pos, item) in frame.items() {
+        let at = ts.pre_concat(Transform::translate(pos.x, pos.y));
+        match item {
+            FrameItem::Group(group) => shapes_of(&group.frame, at.pre_concat(group.transform), out, frames),
+            FrameItem::Shape(shape, span) => out.push(ShapeAt { bounds: transformed(shape.bbox(true), at), span: *span, frame: id }),
+            _ => {}
+        }
+    }
+}
+
+/// Takes the shapes numbered in `drop` (in [`shapes_of`]'s order) out of `frame`.
+fn strip_shapes(frame: &mut Frame, drop: &HashSet<usize>, next: &mut usize) {
+    frame.retain(|item| match item {
+        FrameItem::Group(group) => {
+            strip_shapes(&mut group.frame, drop, next);
+            true
+        }
+        FrameItem::Shape(..) => {
+            let number = *next;
+            *next += 1;
+            !drop.contains(&number)
+        }
+        _ => true,
+    });
+}
+
+/// Shapes too big to be a box around a block (a page background) take at
+/// least this share of the page.
+const PAGE_SIZED: f64 = 0.9;
+
+/// The shapes (numbered as [`shapes_of`] counts them) of the boxes that the
+/// blocks `crops` sit in, from calls around them in the source: a template's
+/// `#theorem[..]` drawing a filled, bordered box around a math block in its
+/// body. The editor shows such a call as its own box, so on the crop the
+/// box's fill would only cover the editor's background (and turn dark in
+/// dark mode). A shape counts when it holds the block's own items, isn't
+/// drawn by the block itself, and holds nothing drawn from outside the
+/// top-level block of the source the block is in. A top-level block keeps
+/// everything: what it sits in isn't shown by the editor. The fill's border
+/// lines go with it (the same frame and span). Only text from the body
+/// counts as drawn from outside: a box defined by a `#let` elsewhere in the
+/// file draws its fill from there, and a title passed to it prints with the
+/// span of the `#title` in the `#let`.
+fn backdrops(frame: &Frame, page: &PageItems, index: &SpanIndex, source: &Source, crops: &[(usize, usize)]) -> HashSet<usize> {
+    let mut shapes = Vec::new();
+    shapes_of(frame, Transform::identity(), &mut shapes, &mut 0);
+    let page_area = page.width.to_pt() * page.height.to_pt();
+    let slack = Abs::pt(1.0);
+    let inside = |inner: Bounds, outer: Bounds| {
+        inner.min.x >= outer.min.x - slack
+            && inner.min.y >= outer.min.y - slack
+            && inner.max.x <= outer.max.x + slack
+            && inner.max.y <= outer.max.y + slack
+    };
+    let mut drop = HashSet::new();
+    for &(start, end) in crops {
+        let Some(top) = enclosing_top_level(source, start, end) else { continue };
+        let Some(block) = page
+            .drawn
+            .iter()
+            .filter(|d| d.range.as_ref().is_some_and(|r| r.start >= start && r.end <= end))
+            .map(|d| d.bounds)
+            .reduce(Bounds::union)
+        else {
+            continue;
+        };
+        for (number, shape) in shapes.iter().enumerate() {
+            let Some(bounds) = shape.bounds else { continue };
+            let area = (bounds.max.x - bounds.min.x).to_pt() * (bounds.max.y - bounds.min.y).to_pt();
+            let own = index.range(shape.span).is_some_and(|r| r.start >= start && r.end <= end);
+            if own || area >= PAGE_SIZED * page_area || !inside(block, bounds) {
+                continue;
+            }
+            let beyond = page.drawn.iter().any(|d| {
+                d.text.is_some()
+                    && inside(d.bounds, bounds)
+                    // A run's range may join glyphs from a `#let` with the body's.
+                    && d.range.as_ref().is_some_and(|r| (r.end <= top.start || r.start >= top.end) && !in_definition(source, r))
+            });
+            if !beyond {
+                drop.insert(number);
+            }
+        }
+    }
+    let boxes: HashSet<(usize, Span)> = drop.iter().map(|&n| (shapes[n].frame, shapes[n].span)).collect();
+    drop.extend(
+        shapes
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.span.is_detached() && boxes.contains(&(s.frame, s.span)))
+            .map(|(n, _)| n),
+    );
+    drop
+}
+
+/// Whether `range` is inside a top-level definition or rule of `source`
+/// (`#let`, `#set`, `#show`, `#import`) rather than in the body.
+fn in_definition(source: &Source, range: &Range<usize>) -> bool {
+    LinkedNode::new(source.root()).children().any(|node| {
+        matches!(node.kind(), SyntaxKind::LetBinding | SyntaxKind::SetRule | SyntaxKind::ShowRule | SyntaxKind::ModuleImport)
+            && node.range().start <= range.start
+            && node.range().end >= range.end
+    })
+}
+
+/// The top-level node of `source` that holds `start..end` and more, when the
+/// range is nested in one (a block in a call's body); `None` for a
+/// top-level block.
+fn enclosing_top_level(source: &Source, start: usize, end: usize) -> Option<Range<usize>> {
+    LinkedNode::new(source.root())
+        .children()
+        .map(|node| node.range())
+        .find(|range| range.start <= start && range.end >= end && *range != (start..end))
+}
+
+/// The rectangles of [`regions`], from the pages' drawn items.
+fn rects_of(pages: &[PageItems], source: &Source, ranges: &[(usize, usize)], pad: f64) -> Vec<Vec<PageRect>> {
+    let setup = setup_end(source);
     let rect = |index: usize, block: Bounds| -> Option<PageRect> {
         let page = &pages[index];
         let (left, right) = crop_extent(page, block)?;
@@ -382,7 +574,7 @@ pub(crate) fn regions(
     // Comments and setup statements draw no output of their own, so they
     // claim none and don't hold it back from the call after them.
     let setup_only: Vec<bool> = ranges.iter().zip(&silent).map(|(&r, &quiet)| quiet && only_setup(source, r)).collect();
-    let claimed = whole_page_claims(&pages, source, setup, ranges, &silent, &setup_only);
+    let claimed = whole_page_claims(pages, source, setup, ranges, &silent, &setup_only);
     ranges
         .iter()
         .enumerate()
@@ -397,16 +589,16 @@ pub(crate) fn regions(
                 .collect();
             // A later silent range with no drawn block in between takes the output instead.
             let later_silent = ranges.iter().zip(silent.iter().zip(&setup_only)).any(|(&(s, e), (&quiet, &skip))| {
-                quiet && !skip && s >= end && (s, e) != (start, end) && !own_between(&pages, end, s)
+                quiet && !skip && s >= end && (s, e) != (start, end) && !own_between(pages, end, s)
             });
             if rects.is_empty() && silent[i] && !setup_only[i] {
                 if !claimed[i].is_empty() {
                     rects.extend(claimed[i].iter().map(|&page| whole(page)));
-                } else if !later_silent && let Some((index, block)) = foreign_block(&pages, start, end) {
+                } else if !later_silent && let Some((index, block)) = foreign_block(pages, start, end) {
                     rects.extend(rect(index, block));
                 }
             }
-            without_repeats(&mut rects, &pages, start, end);
+            without_repeats(&mut rects, pages, start, end);
             rects
         })
         .collect()

@@ -264,6 +264,14 @@ export interface PageRect {
   whole?: boolean;
 }
 
+/** `MycelEngine.editorRegions`: where blocks are, and pages to crop them from. */
+export interface EditorRegions {
+  /** Per range, as `regions` gives them. */
+  rects: PageRect[][];
+  /** Pages to crop from instead of the preview's, without the boxes around cropped blocks. */
+  pages: { page: number; svg: string }[];
+}
+
 /** A page of a block rendered on its own (`MycelEngine.renderSnippet`). */
 export interface SnippetPage {
   svg: string;
@@ -475,6 +483,8 @@ export interface EngineCore {
    * successful compile: per range, at most one rectangle per page.
    */
   regions(path: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<PageRect[][]>;
+  /** `regions` for the editor's crops, with the pages to crop from where the preview's won't do. */
+  editorRegions(path: string, ranges: readonly (readonly [number, number])[], pad: number): Promise<EditorRegions>;
   renderSnippet(main: string, path: string, source: string, start: number, end: number, pad: number): Promise<SnippetPage[]>;
   usedPackages(): Promise<string[]>;
   packagePaths(spec: string): Promise<string[]>;
@@ -531,6 +541,7 @@ export function wasmCore(): EngineCore {
     jumpFromClick: async (page, x, y) => JSON.parse(inner.jumpFromClick(page, x, y)),
     jumpFromCursor: async (path, offset) => JSON.parse(inner.jumpFromCursor(path, offset)),
     regions: async (path, ranges, pad) => JSON.parse(inner.regions(path, JSON.stringify(ranges), pad)),
+    editorRegions: async (path, ranges, pad) => JSON.parse(inner.editorRegions(path, JSON.stringify(ranges), pad)),
     renderSnippet: async (main, path, source, start, end, pad) =>
       JSON.parse(inner.renderSnippet(main, path, source, start, end, pad)),
     usedPackages: async () => JSON.parse(inner.usedPackages()),
@@ -619,6 +630,16 @@ export class MycelEngine {
   /** See `EngineCore.texts`. */
   texts(path: string, ranges: readonly (readonly [number, number])[]): Promise<RangeText[]> {
     return ranges.length ? this.core.texts(path, ranges) : Promise.resolve([]);
+  }
+
+  /**
+   * Where each range is, for the editor's crops: `rects` as `regions` gives
+   * them, and in `pages` the SVG to crop from for pages where the preview's
+   * page won't do (a block in a call's body sits in the box the call draws;
+   * the editor shows that box itself, so it is left out).
+   */
+  editorRegions(path: string, ranges: readonly (readonly [number, number])[], pad = 0): Promise<EditorRegions> {
+    return ranges.length ? this.core.editorRegions(path, ranges, pad) : Promise.resolve({ rects: [], pages: [] });
   }
 
   /** See `EngineCore.regions`. */
