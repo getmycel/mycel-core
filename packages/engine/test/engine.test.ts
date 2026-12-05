@@ -370,6 +370,43 @@ describe("font store", () => {
     expect(passes).toEqual([1, 0]);
     expect(out.diagnostics.some((d) => d.message === "unknown font family: tex gyre pagella")).toBe(true);
   });
+
+  test("an alias draws with its stand-in, loading it from the store when needed", async () => {
+    const doc = (font: string) => `#set text(font: "${font}", fallback: false)\nHi`;
+    const served: string[] = [];
+    // The store has Libertinus Serif (keyed by its family name); "fancy serif" is an alias for it.
+    const fetcher: Fetcher = {
+      ...fakeFetcher(),
+      fontAlias: async (family) => (family === "fancy serif" ? "libertinus serif" : undefined),
+      font: async (family) => {
+        served.push(family);
+        return family === "libertinus serif" ? [fontFile("LibertinusSerif-Regular.otf")] : [];
+      },
+    };
+    const engine = new MycelEngine(fetcher);
+    await engine.setMain(doc("Fancy Serif"));
+    const out = await engine.compileSettled();
+    expect(out.diagnostics.filter((d) => d.message.startsWith("unknown font family"))).toEqual([]);
+    expect(served).toEqual(["libertinus serif"]);
+
+    // Its target loaded, a second alias needs no store files.
+    const reference = engineWithFonts(fakeFetcher());
+    await reference.setMain(doc("Libertinus Serif"));
+    expect((await engine.compileSettled()).pages).toEqual((await reference.compileSettled()).pages);
+  });
+
+  test("the store index marks aliases with a family name instead of files", async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ arial: "TeX Gyre Heros", "tex gyre heros": ["a.otf"] }))) as typeof fetch;
+    try {
+      const store = withFontStore(fakeFetcher(), "/store");
+      expect(await store.fontAlias?.("Arial")).toBe("tex gyre heros");
+      expect(await store.fontAlias?.("tex gyre heros")).toBeUndefined();
+      expect(await store.font?.("arial")).toEqual([]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });
 
 describe("template catalog", () => {

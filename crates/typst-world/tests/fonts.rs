@@ -41,3 +41,28 @@ fn compile_should_not_request_fonts_the_world_has() {
 
     assert_eq!(unknown_font_warnings(&mut engine), (vec![], 0));
 }
+
+#[test]
+fn alias_family_should_draw_the_target_font_for_the_alias() {
+    let doc = |font: &str| format!("#set text(font: \"{font}\", fallback: false)\nHello");
+    let mut engine = Engine::new();
+    engine.world.set_main(&doc("DejaVu Sans Mono"));
+    let mono = engine.compile().pages;
+    engine.world.set_main(&doc("Consolas"));
+    let _ = engine.compile();
+
+    let faces = engine.world.alias_family("Consolas", "dejavu sans mono");
+    let (requests, warnings) = unknown_font_warnings(&mut engine);
+
+    assert!(faces > 0, "DejaVu Sans Mono is embedded");
+    assert_eq!((requests, warnings), (vec![], 0));
+    let output = engine.compile();
+    assert_eq!(output.pages, mono, "Consolas renders as DejaVu Sans Mono");
+}
+
+#[test]
+fn alias_family_should_add_nothing_when_the_target_is_missing() {
+    let mut engine = Engine::new();
+
+    assert_eq!(engine.world.alias_family("Consolas", "no such family"), 0);
+}

@@ -413,6 +413,11 @@ export interface Fetcher {
    * doesn't have it. Without this, missing fonts stay missing.
    */
   font?(family: string): Promise<Uint8Array[]>;
+  /**
+   * The family that stands in for `family` (lowercase, e.g. `tex gyre termes`
+   * for `times new roman`), or `undefined` when there is none.
+   */
+  fontAlias?(family: string): Promise<string | undefined>;
 }
 
 let ready: Promise<unknown> | undefined;
@@ -470,6 +475,8 @@ export interface EngineCore {
   removeFile(path: string): Promise<boolean>;
   /** Returns how many font faces were added. */
   addFont(data: Uint8Array): Promise<number>;
+  /** Make family `target`'s faces answer to `alias` too. Returns how many faces; 0 when `target` isn't loaded. */
+  aliasFamily(alias: string, target: string): Promise<number>;
   addPackageArchive(spec: string, archive: Uint8Array): Promise<void>;
   resolveResource(kind: string, key: string, response: ResourceResponse): Promise<void>;
   setContext(name: string, data: Uint8Array): Promise<void>;
@@ -524,6 +531,7 @@ export function wasmCore(): EngineCore {
     setFile: async (path, data) => inner.setFile(path, data),
     removeFile: async (path) => inner.removeFile(path),
     addFont: async (data) => inner.addFont(data),
+    aliasFamily: async (alias, target) => inner.aliasFamily(alias, target),
     addPackageArchive: async (spec, archive) => void inner.addPackageArchive(spec, archive),
     async resolveResource(kind, key, response) {
       if (response.status === "ok") {
@@ -795,6 +803,15 @@ export class MycelEngine {
       return;
     }
     if (request.type === "font") {
+      // A stand-in family: alias it, loading it from the store first if needed.
+      const target = await this.fetcher.fontAlias?.(request.family).catch(() => undefined);
+      if (target) {
+        if ((await this.core.aliasFamily(request.family, target)) > 0) return;
+        const files = await this.fetcher.font?.(target).catch(() => []);
+        for (const data of files ?? []) await this.core.addFont(data);
+        await this.core.aliasFamily(request.family, target);
+        return;
+      }
       // A store without the family (or a failing one) leaves the warning.
       const files = await this.fetcher.font?.(request.family).catch(() => []);
       for (const data of files ?? []) await this.core.addFont(data);
@@ -857,12 +874,14 @@ export function cachedPackages(
 /**
  * Add a self-hosted font store to a fetcher: `base` serves `index.json`
  * (`{ "<lowercase family>": ["file.otf", ...] }`) and the files next to it.
+ * A family whose value is a string instead (`"times new roman": "tex gyre
+ * termes"`) is an alias: that family's faces stand in for it.
  * The app serves one at `/fonts/store/` (`bun run fonts`); later the Mycel
  * server will.
  */
 export function withFontStore(inner: Fetcher, base: string): Fetcher {
   const root = base.endsWith("/") ? base : `${base}/`;
-  type Index = Record<string, string[]>;
+  type Index = Record<string, string[] | string>;
   let index: Promise<Index> | undefined;
   // No store (or no index) means no extra fonts, not an error.
   const load = (): Promise<Index> =>
@@ -871,8 +890,13 @@ export function withFontStore(inner: Fetcher, base: string): Fetcher {
       .catch((): Index => ({})));
   return {
     ...inner,
+    async fontAlias(family) {
+      const entry = (await load())[family.toLowerCase()];
+      return typeof entry === "string" ? entry.toLowerCase() : undefined;
+    },
     async font(family) {
-      const files = (await load())[family.toLowerCase()] ?? [];
+      const entry = (await load())[family.toLowerCase()];
+      const files = Array.isArray(entry) ? entry : [];
       return Promise.all(
         files.map(async (file) => {
           const response = await fetch(`${root}${encodeURIComponent(file)}`);

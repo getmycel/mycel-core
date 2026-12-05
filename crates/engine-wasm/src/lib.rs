@@ -59,6 +59,12 @@ impl WasmEngine {
         self.engine.world.add_font(data)
     }
 
+    /// Make family `target`'s faces answer to `alias` too; returns how many.
+    #[wasm_bindgen(js_name = aliasFamily)]
+    pub fn alias_family(&mut self, alias: &str, target: &str) -> usize {
+        self.engine.world.alias_family(alias, target)
+    }
+
     /// Add a package from a Typst Universe `.tar.gz` archive.
     ///
     /// # Errors

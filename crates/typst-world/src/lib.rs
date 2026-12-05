@@ -284,6 +284,25 @@ impl MycelWorld {
         added
     }
 
+    /// Make the faces of family `target` also answer to `alias`, so a
+    /// document naming a font Mycel can't ship (`Times New Roman`) gets a
+    /// stand-in (`TeX Gyre Termes`) without the unknown-family warning.
+    /// Both names are matched case-insensitively. Returns how many faces
+    /// now answer to `alias`; 0 when no face has the `target` family.
+    pub fn alias_family(&mut self, alias: &str, target: &str) -> usize {
+        let target = target.to_lowercase();
+        let faces: Vec<usize> = self.fonts.book().select_family(&target).collect();
+        let mut added = 0;
+        for index in faces {
+            let (Some(font), Some(info)) = (self.fonts.font(index), self.fonts.book().info(index).cloned()) else {
+                continue;
+            };
+            self.fonts.push((font, FontInfo { family: alias.to_owned(), ..info }));
+            added += 1;
+        }
+        added
+    }
+
     /// Add a package from a `.tar.gz` archive, as served by Typst Universe.
     /// Returns the number of files in the package.
     ///
