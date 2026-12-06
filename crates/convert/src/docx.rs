@@ -1,0 +1,1706 @@
+//! Office Open XML documents (`.docx`): Word, LibreOffice and Google Docs.
+//!
+//! Reads `word/document.xml` with its styles (headings, quotes, code),
+//! numbering (lists), relationships (links, images) and the core properties
+//! (title), with captions as figures and tables of contents as outlines.
+//! Footnotes, comments, text boxes, headers and footers aren't
+//! converted and are counted in the notes.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{Cursor, Read};
+
+use mycel_doc_model::{Mark, Node, kind, mark};
+use serde_json::Map;
+use zip::ZipArchive;
+
+use crate::inline::{Inlines, link, plain};
+use crate::markdown::list;
+use crate::table::{Cell, markup, table};
+use crate::xml::{Element, parse};
+use template::{Lines, Margin, Page, Sheet};
+
+mod template;
+use crate::{ConvertError, Converted, File, left_out};
+
+/// A part (XML or image) bigger than this isn't unpacked (zip bombs).
+const MAX_PART_BYTES: u64 = 64 * 1024 * 1024;
+/// EMUs (English Metric Units) per twip: sizes in `sectPr` are twips,
+/// drawing sizes EMUs.
+const EMU_PER_TWIP: u64 = 635;
+
+/// Converts the `.docx` in `bytes`.
+pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
+    let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+    let document = read_xml(&mut zip, "word/document.xml")?.ok_or(ConvertError::MissingPart("word/document.xml"))?;
+    let rels = read_xml(&mut zip, "word/_rels/document.xml.rels")?.map_or_default(|r| rels(&r));
+    let styles_xml = read_xml(&mut zip, "word/styles.xml")?;
+    let numbering_xml = read_xml(&mut zip, "word/numbering.xml")?;
+    let theme_xml = read_xml(&mut zip, "word/theme/theme1.xml")?;
+    let fonts_xml = read_xml(&mut zip, "word/fontTable.xml")?;
+    let title = read_xml(&mut zip, "docProps/core.xml")?
+        .and_then(|core| core.child("title").map(Element::text))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    let body = document.child("body").ok_or(ConvertError::MissingPart("w:body"))?;
+    let mut margin_images = Vec::new();
+    let (pages, margin_text) = pages(&mut zip, body, &rels, &mut margin_images)?;
+
+    let styles = styles_xml.as_ref().map_or_default(Styles::read);
+    let numbering = numbering_xml.as_ref().map_or_default(Numbering::read);
+    let sheet = Sheet::new(styles_xml.as_ref(), theme_xml.as_ref(), fonts_xml.as_ref());
+    let mut ctx = Context::new(rels, styles, numbering, text_width(body), pages, sheet.lines());
+    if let Some(step) = read_xml(&mut zip, "word/settings.xml")?
+        .and_then(|settings| settings.child("defaultTabStop")?.attr("val")?.parse::<u64>().ok())
+    {
+        ctx.default_tab = step;
+    }
+    let blocks = ctx.body(body);
+
+    let heading_numbers = ctx
+        .numbered_headings
+        .then(|| template::heading_numbering(&sheet, numbering_xml.as_ref()).unwrap_or_else(template::HeadingNumbers::plain));
+    let levels = ctx.deepest_heading.max(3);
+    let template = template::source(&sheet, ctx.body_style(), ctx.pages.last(), heading_numbers.as_ref(), levels);
+    let mut files = vec![File { path: TEMPLATE_FILE.into(), data: template.into_bytes() }];
+    let mut images = std::mem::take(&mut ctx.images);
+    for target in margin_images {
+        if !images.contains(&target) {
+            images.push(target);
+        }
+    }
+    for target in images {
+        match read_bytes(&mut zip, &format!("word/{target}"))? {
+            Some(data) => files.push(File { path: target, data }),
+            None => ctx.missing_images += 1,
+        }
+    }
+    let notes = [
+        left_out(ctx.footnotes, "footnote", "footnotes"),
+        left_out(ctx.comments, "comment", "comments"),
+        left_out(ctx.text_boxes, "text box", "text boxes"),
+        left_out(ctx.missing_images, "missing image", "missing images"),
+        margin_text.then(|| "header and footer text left out (page numbers kept)".to_string()),
+    ];
+    let template = serde_json::json!({ "package": TEMPLATE_FILE, "items": [], "name": "template", "args": [] });
+    Ok(Converted {
+        title,
+        doc: Node::new(kind::DOC).attr("template", template).with(blocks),
+        files,
+        references: Vec::new(),
+        notes: notes.into_iter().flatten().collect(),
+    })
+}
+
+/// The template written beside a converted `.docx`.
+const TEMPLATE_FILE: &str = "template.typ";
+
+/// Each section's page, in order, with its header and footer read (a
+/// section without its own inherits the one before's); and whether any of
+/// them holds text beyond a page number. Their pictures' files are added
+/// to `images`.
+fn pages(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    body: &Element,
+    rels: &HashMap<String, Rel>,
+    images: &mut Vec<String>,
+) -> Result<(Vec<Page>, bool), ConvertError> {
+    let mut sections = Vec::new();
+    template::collect(body, "sectPr", &mut sections);
+    let mut out = Vec::with_capacity(sections.len());
+    let (mut header, mut footer) = (Margin::default(), Margin::default());
+    let mut text = false;
+    for sect in sections {
+        for (reference, margin) in [("headerReference", &mut header), ("footerReference", &mut footer)] {
+            let target = sect
+                .elements()
+                .find(|e| e.name == reference && e.attr("type") == Some("default"))
+                .and_then(|e| rels.get(e.attr("id")?))
+                .map(|rel| rel.target.clone());
+            if let Some(target) = target {
+                *margin = read_xml(zip, &format!("word/{target}"))?.map_or_default(|part| template::margin_part(&part));
+                resolve_images(zip, &target, margin, images)?;
+            }
+        }
+        text |= header.text || footer.text;
+        out.push(Page::read(sect, &header, &footer));
+    }
+    Ok((out, text))
+}
+
+/// Points a header or footer's pictures at their files, through the part's
+/// own relationships (`word/_rels/header1.xml.rels`), and adds the files to
+/// `images`. A picture without a file is dropped.
+fn resolve_images(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    part: &str,
+    margin: &mut Margin,
+    images: &mut Vec<String>,
+) -> Result<(), ConvertError> {
+    if margin.images.is_empty() {
+        return Ok(());
+    }
+    let (dir, name) = part.rsplit_once('/').map_or(("", part), |(d, n)| (d, n));
+    let rels_path = if dir.is_empty() { format!("word/_rels/{name}.rels") } else { format!("word/{dir}/_rels/{name}.rels") };
+    let part_rels = read_xml(zip, &rels_path)?.map_or_default(|r| rels(&r));
+    margin.images.retain_mut(|image| {
+        let Some(rel) = part_rels.get(&image.src).filter(|r| !r.external) else { return false };
+        // Targets are relative to the part's folder, which is `word/` itself
+        // for every part Word writes.
+        image.src = if dir.is_empty() { rel.target.clone() } else { format!("{dir}/{}", rel.target) };
+        if !images.contains(&image.src) {
+            images.push(image.src.clone());
+        }
+        true
+    });
+    Ok(())
+}
+
+/// Reads and parses an XML part; `None` when the part doesn't exist.
+fn read_xml(zip: &mut ZipArchive<Cursor<&[u8]>>, part: &str) -> Result<Option<Element>, ConvertError> {
+    let Some(bytes) = read_bytes(zip, part)? else { return Ok(None) };
+    let text = String::from_utf8(bytes).map_err(|_| ConvertError::Xml {
+        part: part.to_string(),
+        message: "not UTF-8".into(),
+    })?;
+    parse(&text).map(Some).map_err(|message| ConvertError::Xml { part: part.to_string(), message })
+}
+
+/// Reads a part's bytes; `None` when it doesn't exist.
+fn read_bytes(zip: &mut ZipArchive<Cursor<&[u8]>>, part: &str) -> Result<Option<Vec<u8>>, ConvertError> {
+    let file = match zip.by_name(part) {
+        Ok(file) => file,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut data = Vec::new();
+    file.take(MAX_PART_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| ConvertError::Zip(zip::result::ZipError::Io(e)))?;
+    if data.len() as u64 > MAX_PART_BYTES {
+        return Err(ConvertError::TooBig(part.to_string()));
+    }
+    Ok(Some(data))
+}
+
+/// A relationship target: a link's URL or a part's path below `word/`.
+#[derive(Debug, Clone)]
+struct Rel {
+    target: String,
+    external: bool,
+}
+
+fn rels(root: &Element) -> HashMap<String, Rel> {
+    root.elements()
+        .filter_map(|rel| {
+            let id = rel.attr("Id")?;
+            let target = rel.attr("Target")?;
+            let external = rel.attr("TargetMode") == Some("External");
+            // Targets are relative to `word/`; some writers make them absolute.
+            let target = target.strip_prefix("/word/").unwrap_or(target).to_string();
+            Some((id.to_string(), Rel { target, external }))
+        })
+        .collect()
+}
+
+/// What a paragraph style turns a paragraph into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Heading(u8),
+    Quote,
+    Code,
+    /// A plain paragraph aligned on its own (`center`, `end`): a cover
+    /// page's title. Neighbours laid out alike share one `#align(..)[..]`.
+    Aligned(&'static str, Option<ParSet>),
+    /// A plain paragraph pushed right by leading tabs, by this many twips:
+    /// `#pad(left: ..)[..]`.
+    Indented(u64, Option<ParSet>),
+    /// A plain paragraph with its own line or paragraph spacing:
+    /// `#block[#set par(..) ..]`.
+    Spaced(ParSet),
+}
+
+/// Line and paragraph spacing a paragraph sets itself, in tenths of a
+/// point (whole numbers, so neighbours compare equal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ParSet {
+    /// Each only when it differs from the paragraph's style.
+    leading: Option<u32>,
+    spacing: Option<u32>,
+}
+
+impl Role {
+    /// The function a laid-out paragraph is wrapped in: its name, its
+    /// arguments and the spacing set inside it.
+    fn wrapper(self) -> Option<(&'static str, serde_json::Value, Option<ParSet>)> {
+        Some(match self {
+            Role::Aligned(align, set) => ("align", serde_json::json!([{ "name": null, "value": align }]), set),
+            Role::Indented(twips, set) => {
+                ("pad", serde_json::json!([{ "name": "left", "value": template::cm(twips) }]), set)
+            }
+            Role::Spaced(set) => ("block", serde_json::json!([]), Some(set)),
+            Role::Heading(_) | Role::Quote | Role::Code => return None,
+        })
+    }
+}
+
+/// A list reference: `(numId, ilvl)`.
+type NumRef = (String, u8);
+
+/// What a style says about its paragraphs: a role and list numbering.
+type StyleInfo = (Option<Role>, Option<NumRef>);
+
+/// Paragraph and character styles, resolved through `basedOn`.
+#[derive(Debug, Default)]
+struct Styles {
+    /// Paragraph style id → what it gives its paragraphs.
+    styles: HashMap<String, StyleInfo>,
+    /// Character style id → the marks it gives its runs (LibreOffice writes
+    /// bold as the "Strong" style).
+    chars: HashMap<String, Vec<Mark>>,
+}
+
+impl Styles {
+    fn read(root: &Element) -> Self {
+        let chars = Self::read_chars(root);
+        Self { styles: Self::read_paragraphs(root), chars }
+    }
+
+    fn read_chars(root: &Element) -> HashMap<String, Vec<Mark>> {
+        // Style id → (basedOn, rPr, is code).
+        let raw: HashMap<&str, (Option<&str>, Option<&Element>, bool)> = root
+            .elements()
+            .filter(|e| e.name == "style" && e.attr("type") == Some("character"))
+            .filter_map(|style| {
+                let id = style.attr("styleId")?;
+                let name = style.child("name").and_then(|n| n.attr("val")).unwrap_or(id).to_ascii_lowercase();
+                let based_on = style.child("basedOn").and_then(|b| b.attr("val"));
+                // A link's underline is how links look; the link mark says it.
+                let link_look =
+                    matches!(name.as_str(), "hyperlink" | "followedhyperlink" | "internet link" | "visited internet link");
+                let rpr = style.child("rPr").filter(|_| !link_look);
+                Some((id, (based_on, rpr, is_code_style(&name))))
+            })
+            .collect();
+        let placeholders: Vec<&str> = root
+            .elements()
+            .filter(|e| e.name == "style" && e.attr("type") == Some("character"))
+            .filter(|style| style.child("name").and_then(|n| n.attr("val")) == Some("Placeholder Text"))
+            .filter_map(|style| style.attr("styleId"))
+            .collect();
+        raw.keys()
+            .map(|id| {
+                // Ancestors first, so a style's own properties win.
+                let mut chain = Vec::new();
+                let mut at = Some(*id);
+                while let Some(current) = at.filter(|c| !chain.contains(c)) {
+                    let Some((based_on, _, _)) = raw.get(current) else { break };
+                    chain.push(current);
+                    at = *based_on;
+                }
+                let mut marks = Vec::new();
+                for current in chain.iter().rev() {
+                    let Some((_, rpr, code)) = raw.get(current) else { continue };
+                    if let Some(rpr) = rpr {
+                        run_marks(rpr, &mut marks);
+                    }
+                    if *code {
+                        set(&mut marks, plain(mark::CODE));
+                    }
+                }
+                // A style's color is the look of a link or a theme, not
+                // something the writer chose for this text. Placeholder
+                // text ("Thesis title" in a form) is the exception: its grey
+                // says it is still to be filled in.
+                if !placeholders.contains(id) {
+                    marks.retain(|m| m.kind != mark::COLOR);
+                }
+                ((*id).to_string(), marks)
+            })
+            .collect()
+    }
+
+    fn read_paragraphs(root: &Element) -> HashMap<String, StyleInfo> {
+        // Style id → (basedOn, own role, own numbering).
+        let mut raw: HashMap<String, (Option<String>, StyleInfo)> = HashMap::new();
+        for style in root.elements().filter(|e| e.name == "style" && e.attr("type") == Some("paragraph")) {
+            let Some(id) = style.attr("styleId") else { continue };
+            let name = style.child("name").and_then(|n| n.attr("val")).unwrap_or(id).to_ascii_lowercase();
+            let ppr = style.child("pPr");
+            let outline = ppr.and_then(|p| p.child("outlineLvl")).and_then(|o| o.attr("val")?.parse::<u8>().ok());
+            let role = role_from_name(&name).or_else(|| outline.filter(|l| *l < 6).map(|l| Role::Heading(l + 1)));
+            let numbering = ppr.and_then(num_pr);
+            let based_on = style.child("basedOn").and_then(|b| b.attr("val")).map(String::from);
+            raw.insert(id.to_string(), (based_on, (role, numbering)));
+        }
+        raw.keys()
+            .map(|id| {
+                let (mut role, mut numbering) = (None, None);
+                let mut seen = HashSet::new();
+                let mut at = Some(id.as_str());
+                while let Some(current) = at.filter(|c| seen.insert(*c)) {
+                    let Some((based_on, (r, n))) = raw.get(current) else { break };
+                    role = role.or(*r);
+                    numbering = numbering.or_else(|| n.clone());
+                    at = based_on.as_deref();
+                }
+                (id.clone(), (role, numbering))
+            })
+            .collect()
+    }
+
+    fn get(&self, id: &str) -> StyleInfo {
+        self.styles.get(id).cloned().unwrap_or_default()
+    }
+}
+
+/// A role from a style's name, the way Word, LibreOffice and Google Docs
+/// name their built-in styles.
+fn role_from_name(name: &str) -> Option<Role> {
+    if name == "title" {
+        return Some(Role::Heading(1));
+    }
+    if let Some(level) = name.strip_prefix("heading").map(str::trim).and_then(|n| n.parse::<u8>().ok()) {
+        return Some(Role::Heading(level.clamp(1, 6)));
+    }
+    if matches!(name, "quote" | "intense quote" | "quotations" | "block quotation" | "block text") {
+        return Some(Role::Quote);
+    }
+    if matches!(name, "preformatted text" | "html preformatted" | "source text" | "source code" | "code") {
+        return Some(Role::Code);
+    }
+    None
+}
+
+/// The `(numId, ilvl)` of a `pPr`'s `numPr`.
+fn num_pr(ppr: &Element) -> Option<NumRef> {
+    let num = ppr.child("numPr")?;
+    let id = num.child("numId")?.attr("val")?.to_string();
+    let level = num.child("ilvl").and_then(|l| l.attr("val")?.parse().ok()).unwrap_or(0);
+    Some((id, level))
+}
+
+/// List definitions: whether each level is numbered, and where it starts.
+#[derive(Debug, Default)]
+struct Numbering {
+    /// numId → level → (ordered, start).
+    lists: HashMap<String, HashMap<u8, (bool, u64)>>,
+}
+
+impl Numbering {
+    fn read(root: &Element) -> Self {
+        let mut abstracts: HashMap<&str, HashMap<u8, (bool, u64)>> = HashMap::new();
+        for def in root.elements().filter(|e| e.name == "abstractNum") {
+            let Some(id) = def.attr("abstractNumId") else { continue };
+            let levels = def
+                .elements()
+                .filter(|e| e.name == "lvl")
+                .filter_map(|lvl| {
+                    let level = lvl.attr("ilvl")?.parse().ok()?;
+                    let format = lvl.child("numFmt").and_then(|f| f.attr("val")).unwrap_or("decimal");
+                    let start = lvl.child("start").and_then(|s| s.attr("val")?.parse().ok()).unwrap_or(1);
+                    Some((level, (!matches!(format, "bullet" | "none"), start)))
+                })
+                .collect();
+            abstracts.insert(id, levels);
+        }
+        let lists = root
+            .elements()
+            .filter(|e| e.name == "num")
+            .filter_map(|num| {
+                let id = num.attr("numId")?;
+                let abs = num.child("abstractNumId")?.attr("val")?;
+                Some((id.to_string(), abstracts.get(abs).cloned().unwrap_or_default()))
+            })
+            .collect();
+        Self { lists }
+    }
+
+    /// Whether level `level` of list `id` is numbered, and its start.
+    fn level(&self, id: &str, level: u8) -> (bool, u64) {
+        self.lists.get(id).and_then(|l| l.get(&level)).copied().unwrap_or((false, 1))
+    }
+}
+
+/// Word's default text width in twips: a Letter page (8.5in) less two 1in
+/// margins. Used when a document doesn't give its page size (pandoc).
+const DEFAULT_TEXT_TWIPS: u64 = 12_240 - 2 * 1_440;
+
+/// The page's text width in EMUs, from the last section's page size and
+/// margins.
+fn text_width(body: &Element) -> u64 {
+    let given = || {
+        let sect = body.child("sectPr")?;
+        let page: u64 = sect.child("pgSz")?.attr("w")?.parse().ok()?;
+        let margins = sect.child("pgMar");
+        let margin = |side: &str| margins.and_then(|m| m.attr(side)?.parse::<u64>().ok()).unwrap_or(0);
+        page.checked_sub(margin("left") + margin("right")).filter(|w| *w > 0)
+    };
+    given().unwrap_or(DEFAULT_TEXT_TWIPS) * EMU_PER_TWIP
+}
+
+/// One converted paragraph, before lists and runs of styles are grouped.
+#[derive(Debug)]
+enum Piece {
+    /// A plain, heading, quote or code paragraph's blocks.
+    Blocks(Option<Role>, Vec<Node>),
+    /// A list item: `(numId, level)` and its blocks.
+    Item(String, u8, Vec<Node>),
+    /// A table (a `rawTypst` `#table(..)`), which a caption may wrap.
+    Table(Node),
+    /// A numbered caption, to pair with the image or table next to it.
+    Caption(Caption),
+    /// An empty paragraph, and the height it takes in Word (points).
+    Blank(f64),
+}
+
+impl Piece {
+    /// Nothing to show: a paragraph whose content was left out.
+    fn is_empty(&self) -> bool {
+        matches!(self, Piece::Blocks(_, blocks) if blocks.is_empty())
+    }
+
+    /// A page break or a new section's page.
+    fn starts_page(&self) -> bool {
+        let Piece::Blocks(_, blocks) = self else { return false };
+        blocks.first().and_then(raw_source).is_some_and(|s| s.starts_with("#pagebreak") || s.starts_with("#set page"))
+    }
+}
+
+/// Adds a paragraph's `blocks` to `out`: quote, code and aligned
+/// paragraphs join the one before when it has the same role (`last`).
+fn place(out: &mut Vec<Node>, role: Option<Role>, last: Option<Role>, blocks: Vec<Node>) {
+    match role {
+        Some(Role::Quote) if last == role => {
+            if let Some(quote) = out.last_mut() {
+                quote.content.extend(blocks);
+            }
+        }
+        Some(Role::Quote) => out.push(Node::new(kind::BLOCKQUOTE).with(blocks)),
+        Some(Role::Code) => {
+            let text: String = blocks.iter().map(plain_text).collect::<Vec<_>>().join("\n");
+            match out.last_mut() {
+                Some(code) if last == role => append_code(code, &text),
+                _ => out.push(Node::new(kind::CODE_BLOCK).with(vec![Node::text(text, Vec::new())])),
+            }
+        }
+        Some(laid_out) => match (laid_out.wrapper(), out.last_mut()) {
+            (Some(_), Some(previous)) if last == role => previous.content.extend(blocks),
+            (Some((name, args, set)), _) => out.push(wrapped(name, args, set, blocks)),
+            (None, _) => out.extend(blocks),
+        },
+        None => out.extend(blocks),
+    }
+}
+
+/// Paragraph spacing set inside a wrapper around one paragraph changes
+/// nothing, so it is dropped (and a `#block` left with nothing to do);
+/// then neighbours that match share one wrapper.
+fn tidy(blocks: Vec<Node>) -> Vec<Node> {
+    let sets = |node: &Node| node.content.first().and_then(raw_source).is_some_and(|s| s.starts_with("#set par("));
+    let mut out: Vec<Node> = Vec::with_capacity(blocks.len());
+    for mut node in blocks {
+        if node.kind == kind::FUNCTION_BLOCK && node.content.len() == 2 && sets(&node) {
+            if let Some(leading) = node.content.first().and_then(raw_source).and_then(without_spacing) {
+                node.content[0] = Node::new(kind::RAW_TYPST).attr("source", leading);
+            } else {
+                node.content.remove(0);
+                if node.str_attr("name") == Some("block") {
+                    out.extend(node.content);
+                    continue;
+                }
+            }
+        }
+        match out.last_mut() {
+            Some(previous)
+                if node.kind == kind::FUNCTION_BLOCK
+                    && previous.kind == kind::FUNCTION_BLOCK
+                    && previous.attrs.get("name") == node.attrs.get("name")
+                    && previous.attrs.get("args") == node.attrs.get("args")
+                    && !sets(previous)
+                    && !sets(&node) =>
+            {
+                previous.content.extend(node.content);
+            }
+            _ => out.push(node),
+        }
+    }
+    out
+}
+
+/// `#set par(leading: x, spacing: y)` without its `spacing`; `None` when
+/// nothing is left.
+fn without_spacing(source: &str) -> Option<String> {
+    let args = source.strip_prefix("#set par(")?.strip_suffix(')')?;
+    let kept: Vec<&str> = args.split(", ").filter(|arg| !arg.starts_with("spacing:")).collect();
+    (!kept.is_empty()).then(|| format!("#set par({})", kept.join(", ")))
+}
+
+/// `#name(args)[..]` around `blocks`, kept editable; spacing a paragraph
+/// sets itself becomes a `set par` at its start.
+fn wrapped(name: &str, args: serde_json::Value, set: Option<ParSet>, blocks: Vec<Node>) -> Node {
+    let set = set.map(|set| {
+        let pt = |decipoints: u32| template::points(f64::from(decipoints) / 10.0);
+        let args: Vec<String> = [("leading", set.leading), ("spacing", set.spacing)]
+            .into_iter()
+            .filter_map(|(name, value)| Some(format!("{name}: {}", pt(value?))))
+            .collect();
+        Node::new(kind::RAW_TYPST).attr("source", format!("#set par({})", args.join(", ")))
+    });
+    Node::new(kind::FUNCTION_BLOCK)
+        .attr("name", name)
+        .attr("args", args)
+        .attr("hasBody", true)
+        .with(set.into_iter().chain(blocks).collect())
+}
+
+/// A caption paragraph (`Figure 1: A cat`).
+#[derive(Debug)]
+struct Caption {
+    /// The number sequence (`SEQ Figure` → `Figure`).
+    name: String,
+    /// The text after the number, as inlines.
+    text: Vec<Node>,
+    /// The paragraph as written, for when nothing can be paired with it.
+    original: Vec<Node>,
+}
+
+/// State while walking the document.
+#[derive(Debug)]
+struct Context {
+    rels: HashMap<String, Rel>,
+    styles: Styles,
+    numbering: Numbering,
+    text_width_emu: u64,
+    /// Items seen per `(numId, level)`, so a list interrupted by a paragraph
+    /// goes on counting where it stopped.
+    counters: HashMap<(String, u8), u64>,
+    /// Image targets (below `word/`) to copy, in order.
+    images: Vec<String>,
+    footnotes: usize,
+    comments: usize,
+    text_boxes: usize,
+    missing_images: usize,
+    /// Fields open at this point (`w:fldChar` begin … end), innermost last.
+    /// They can span paragraphs: a table of contents does.
+    fields: Vec<Field>,
+    /// Whether any heading is numbered (Word numbers headings through a
+    /// list on the heading style).
+    numbered_headings: bool,
+    /// Characters of body text per paragraph style id ("" for none).
+    body_text: HashMap<String, usize>,
+    /// The deepest heading level used.
+    deepest_heading: u8,
+    /// Each section's page, in order.
+    pages: Vec<Page>,
+    /// The section being read.
+    section: usize,
+    /// Each paragraph style's lines (`""` for none): empty paragraphs' height, spacing.
+    lines: HashMap<String, Lines>,
+    /// Table cells open: their empty paragraphs are left out, not spaced.
+    cells: usize,
+    /// The distance between default tab stops, in twips.
+    default_tab: u64,
+}
+
+/// A field (`w:fldChar` begin, instruction, separate, result, end).
+#[derive(Debug, Default)]
+struct Field {
+    instr: String,
+    /// Past `separate`: what follows is the field's last computed result.
+    result: bool,
+    /// The result is left out: a table of contents (replaced by an outline).
+    hide: bool,
+    /// A caption's number (`SEQ Figure`).
+    seq: bool,
+}
+
+/// Attribute that marks a heading Word doesn't number while others are
+/// numbered; turned into `#heading(numbering: none)` once the whole
+/// document has been read.
+const UNNUMBERED: &str = "mycelUnnumbered";
+
+impl Context {
+    fn new(
+        rels: HashMap<String, Rel>,
+        styles: Styles,
+        numbering: Numbering,
+        text_width_emu: u64,
+        pages: Vec<Page>,
+        lines: HashMap<String, Lines>,
+    ) -> Self {
+        Self {
+            pages,
+            section: 0,
+            lines,
+            cells: 0,
+            default_tab: 720,
+            rels,
+            styles,
+            numbering,
+            text_width_emu,
+            counters: HashMap::new(),
+            images: Vec::new(),
+            footnotes: 0,
+            comments: 0,
+            text_boxes: 0,
+            missing_images: 0,
+            fields: Vec::new(),
+            numbered_headings: false,
+            deepest_heading: 0,
+            body_text: HashMap::new(),
+        }
+    }
+
+    /// Converts the document's body.
+    fn body(&mut self, body: &Element) -> Vec<Node> {
+        let mut blocks = self.blocks(body);
+        mark_unnumbered(&mut blocks, self.numbered_headings);
+        // The template sets the last section's page; an earlier first
+        // section (a cover) sets its own.
+        if let (Some(first), Some(last)) = (self.pages.first(), self.pages.last())
+            && !first.changed_args(last).is_empty()
+            && let Some(change) = first.change_from(last)
+        {
+            blocks.insert(0, Node::new(kind::RAW_TYPST).attr("source", change));
+        }
+        blocks
+    }
+
+    /// A section ends with this paragraph: the next one's page, where it
+    /// differs.
+    fn section_break(&mut self) -> Option<Node> {
+        self.section += 1;
+        let (previous, next) = (self.pages.get(self.section - 1)?, self.pages.get(self.section)?);
+        let change = next.change_from(previous)?;
+        Some(Node::new(kind::RAW_TYPST).attr("source", change))
+    }
+
+    /// Whether text here is inside a hidden field result.
+    fn hidden(&self) -> bool {
+        self.fields.iter().any(|f| f.result && f.hide)
+    }
+
+    /// A field's `separate`: what its instruction asks for starts here.
+    fn separate(&mut self, para: &mut Para) {
+        let outer_hidden = self.hidden();
+        let Some(field) = self.fields.last_mut() else { return };
+        field.result = true;
+        let mut words = field.instr.split_whitespace();
+        match words.next() {
+            Some("TOC") => {
+                let outline = outline_for(&field.instr);
+                field.hide = outline.is_some();
+                if let Some(source) = outline.filter(|_| !outer_hidden) {
+                    para.block(Node::new(kind::RAW_TYPST).attr("source", source));
+                }
+            }
+            Some("SEQ") if !outer_hidden => {
+                let name = words.next().unwrap_or("Figure").trim_matches('"').to_string();
+                field.seq = true;
+                para.caption = Some((name, Inlines::default()));
+                para.in_number = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// A field's `end`.
+    fn end_field(&mut self, para: &mut Para) {
+        if self.fields.last().is_some_and(|f| !f.result) {
+            // A field with no result part: what it asks for still applies.
+            self.separate(para);
+        }
+        let Some(field) = self.fields.pop() else { return };
+        if field.seq {
+            para.in_number = false;
+            para.after_number = true;
+        }
+    }
+
+    /// Converts a container of paragraphs and tables (the body, a cell).
+    fn blocks(&mut self, container: &Element) -> Vec<Node> {
+        let mut pieces = Vec::new();
+        self.collect(container, &mut pieces);
+        self.group(pieces)
+    }
+
+    fn collect(&mut self, container: &Element, pieces: &mut Vec<Piece>) {
+        for el in container.elements() {
+            match el.name.as_str() {
+                "p" => {
+                    pieces.push(self.paragraph(el));
+                    if el.child("pPr").and_then(|p| p.child("sectPr")).is_some() {
+                        pieces.push(Piece::Blocks(None, self.section_break().into_iter().collect()));
+                    }
+                }
+                "tbl" => pieces.push(self.table(el).map_or(Piece::Blocks(None, Vec::new()), Piece::Table)),
+                // Content controls and tracked insertions wrap ordinary blocks.
+                "sdt" => {
+                    if let Some(content) = el.child("sdtContent") {
+                        self.collect(content, pieces);
+                    }
+                }
+                "ins" | "customXml" => self.collect(el, pieces),
+                _ => {}
+            }
+        }
+    }
+
+    /// Groups list items into (nested) lists, neighbouring quote or code
+    /// paragraphs into one block, and captions with their image or table
+    /// into a figure.
+    fn group(&mut self, pieces: Vec<Piece>) -> Vec<Node> {
+        let mut out: Vec<Node> = Vec::new();
+        let mut lists = ListBuilder::default();
+        let mut last_role = None;
+        // A caption waiting for the image or table after it.
+        let mut pending: Option<Caption> = None;
+        // Empty paragraphs not yet placed: how many, and their height in
+        // points. A run of them spaces a page out (a cover page); a lone
+        // one between paragraphs is left out, as the paragraph spacing
+        // stands in for it.
+        let (mut blanks, mut space) = (0, 0.0);
+        for piece in pieces {
+            if let Piece::Blank(height) = piece {
+                // A caption may still be followed by its table.
+                if pending.is_none() {
+                    out.extend(lists.finish());
+                    last_role = None;
+                    blanks += 1;
+                    space += height;
+                }
+                continue;
+            }
+            if blanks > 0 && !piece.is_empty() {
+                // Space before a new page is lost in Word too.
+                if blanks > 1 && !piece.starts_page() {
+                    out.push(Node::new(kind::RAW_TYPST).attr("source", format!("#v({})", template::points(space))));
+                }
+                (blanks, space) = (0, 0.0);
+            }
+            let piece = match (pending.take(), piece) {
+                (Some(caption), Piece::Table(table)) => {
+                    out.push(figure(&caption, &table, true).unwrap_or(table));
+                    last_role = None;
+                    continue;
+                }
+                (Some(caption), Piece::Blocks(role, mut blocks))
+                    if blocks.first().is_some_and(|b| b.kind == kind::IMAGE) =>
+                {
+                    let image = blocks.remove(0);
+                    out.push(figure(&caption, &image, true).unwrap_or(image));
+                    last_role = None;
+                    Piece::Blocks(role, blocks)
+                }
+                // Empty paragraphs between a caption and its table.
+                (Some(caption), Piece::Blocks(_, blocks)) if blocks.is_empty() => {
+                    pending = Some(caption);
+                    continue;
+                }
+                (Some(caption), piece) => {
+                    settle(&mut out, caption);
+                    piece
+                }
+                (None, piece) => piece,
+            };
+            match piece {
+                Piece::Caption(caption) => {
+                    out.extend(lists.finish());
+                    last_role = None;
+                    // Figure captions usually come below the picture, table
+                    // captions above the table.
+                    let below = figure_kind(&caption.name) != "table";
+                    match out.last_mut() {
+                        Some(last) if below && is_figure_body(last) => {
+                            if let Some(fig) = figure(&caption, last, false) {
+                                *last = fig;
+                            }
+                        }
+                        _ => pending = Some(caption),
+                    }
+                }
+                Piece::Table(table) => {
+                    out.extend(lists.finish());
+                    out.push(table);
+                    last_role = None;
+                }
+                Piece::Item(id, level, blocks) => {
+                    let (ordered, start) = self.numbering.level(&id, level);
+                    let count = self.counters.entry((id.clone(), level)).or_insert(0);
+                    let number = start + *count;
+                    *count += 1;
+                    // A shallower item restarts the deeper levels below it.
+                    self.counters.retain(|(i, l), _| i != &id || *l <= level);
+                    lists.push(level, ordered, number, blocks);
+                    last_role = None;
+                }
+                Piece::Blocks(role, blocks) => {
+                    out.extend(lists.finish());
+                    if blocks.is_empty() {
+                        last_role = None;
+                        continue;
+                    }
+                    place(&mut out, role, last_role, blocks);
+                    last_role = role;
+                }
+                // Handled above.
+                Piece::Blank(_) => {}
+            }
+        }
+        out.extend(lists.finish());
+        if let Some(caption) = pending {
+            settle(&mut out, caption);
+        }
+        tidy(out)
+    }
+
+    fn paragraph(&mut self, p: &Element) -> Piece {
+        let ppr = p.child("pPr");
+        let style = ppr.and_then(|p| p.child("pStyle")).and_then(|s| s.attr("val"));
+        let (style_role, style_num) = style.map_or_default(|s| self.styles.get(s));
+        let outline = ppr
+            .and_then(|p| p.child("outlineLvl"))
+            .and_then(|o| o.attr("val")?.parse::<u8>().ok())
+            .filter(|l| *l < 6)
+            .map(|l| Role::Heading(l + 1));
+        let role = outline.or(style_role);
+        let numbering = ppr.and_then(num_pr).or(style_num).filter(|(id, _)| id != "0");
+
+        let mut para = Para::default();
+        let was_hidden = self.hidden();
+        self.runs(p, &[], &mut para);
+        let blank = para.is_empty() && !was_hidden && !self.hidden() && numbering.is_none();
+        if blank && self.cells == 0 && matches!(role, None | Some(Role::Quote)) {
+            return Piece::Blank(self.blank(style, ppr));
+        }
+        if let Some((name, text)) = para.caption.take() {
+            let original = para.finish(None);
+            return Piece::Caption(Caption { name, text: text.finish(), original });
+        }
+        match role {
+            Some(Role::Code) => {
+                // Code keeps its indentation; marks don't apply.
+                let text = para.inlines.raw_text();
+                let blocks = vec![Node::new(kind::PARAGRAPH).with(vec![Node::text(text, Vec::new())])];
+                Piece::Blocks(role, blocks)
+            }
+            // A heading style's list is its numbering, not a list.
+            Some(Role::Heading(level)) => {
+                self.numbered_headings |= numbering.is_some();
+                self.deepest_heading = self.deepest_heading.max(level);
+                let mut blocks = para.finish(Some(level));
+                if numbering.is_none() {
+                    for heading in blocks.iter_mut().filter(|b| b.kind == kind::HEADING) {
+                        heading.attrs.insert(UNNUMBERED.into(), true.into());
+                    }
+                }
+                Piece::Blocks(role, blocks)
+            }
+            _ => {
+                if role.is_none() && numbering.is_none() {
+                    *self.body_text.entry(style.unwrap_or_default().to_string()).or_default() += para.inlines.raw_text().len();
+                }
+                let tabs = para.leading_tabs;
+                let blocks = para.finish(None);
+                // A page break can't sit inside a wrapper; a table cell's
+                // layout is the table's business.
+                let breaks = self.cells > 0 || blocks.iter().any(|b| b.kind == kind::RAW_TYPST);
+                match numbering {
+                    Some((id, level)) => Piece::Item(id, level, blocks),
+                    None if role.is_none() && !breaks => Piece::Blocks(self.layout(style, ppr, tabs), blocks),
+                    None => Piece::Blocks(role, blocks),
+                }
+            }
+        }
+    }
+
+    /// The height an empty paragraph of `style` takes, with the spacing its
+    /// own properties set.
+    fn blank(&self, style: Option<&str>, ppr: Option<&Element>) -> f64 {
+        self.style_lines(style).with(ppr.and_then(|p| p.child("spacing"))).height()
+    }
+
+    fn style_lines(&self, style: Option<&str>) -> Lines {
+        self.lines.get(style.unwrap_or_default()).or_else(|| self.lines.get("")).copied().unwrap_or_default()
+    }
+
+    /// A plain paragraph's own layout, from its direct formatting: its
+    /// alignment, the indent its leading tabs give it, and the line and
+    /// paragraph spacing it sets; `None` when it has none.
+    fn layout(&self, style: Option<&str>, ppr: Option<&Element>, tabs: u8) -> Option<Role> {
+        let lines = self.style_lines(style);
+        let own = lines.with(ppr.and_then(|p| p.child("spacing")));
+        let decipoints = |pt: f64| {
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a spacing in points, rounded")]
+            let d = (pt * 10.0).round().max(0.0) as u32;
+            d
+        };
+        let changed = |own: f64, style: f64| (decipoints(own) != decipoints(style)).then(|| decipoints(own));
+        let set = ParSet { leading: changed(own.leading(), lines.leading()), spacing: changed(own.spacing(), lines.spacing()) };
+        let set = (set.leading.is_some() || set.spacing.is_some()).then_some(set);
+        let align = match ppr.and_then(|p| p.child("jc")).and_then(|j| j.attr("val")) {
+            Some("center") => Some("center"),
+            Some("right" | "end") => Some("end"),
+            _ => None,
+        };
+        match (align, tabs) {
+            (Some(align), _) => Some(Role::Aligned(align, set)),
+            (None, 1..) => Some(Role::Indented(self.tab_indent(ppr, tabs), set)),
+            (None, 0) => set.map(Role::Spaced),
+        }
+    }
+
+    /// Where `tabs` leading tabs take the text, in twips: to the
+    /// paragraph's tab stops, then to the document's default ones.
+    fn tab_indent(&self, ppr: Option<&Element>, tabs: u8) -> u64 {
+        let mut stops: Vec<u64> = ppr
+            .and_then(|p| p.child("tabs"))
+            .into_iter()
+            .flat_map(Element::elements)
+            .filter(|tab| tab.name == "tab" && tab.attr("val") != Some("clear"))
+            .filter_map(|tab| u64::try_from(tab.attr("pos")?.parse::<i64>().ok()?).ok())
+            .collect();
+        stops.sort_unstable();
+        let step = self.default_tab.max(1);
+        let mut at = 0;
+        for _ in 0..tabs {
+            at = stops.iter().copied().find(|stop| *stop > at).unwrap_or((at / step + 1) * step);
+        }
+        at
+    }
+
+    /// The paragraph style holding the most body text; `None` for the
+    /// default one (paragraphs without a style).
+    fn body_style(&self) -> Option<&str> {
+        let (style, _) = self.body_text.iter().max_by_key(|(style, chars)| (**chars, std::cmp::Reverse(*style)))?;
+        (!style.is_empty()).then_some(style.as_str())
+    }
+
+    /// Walks a paragraph's runs (and what wraps them: links, fields, tracked
+    /// insertions) into `para`.
+    fn runs(&mut self, el: &Element, marks: &[Mark], para: &mut Para) {
+        for child in el.elements() {
+            match child.name.as_str() {
+                "r" => self.run(child, marks, para),
+                "hyperlink" => {
+                    let href = child
+                        .attr("id")
+                        .and_then(|id| self.rels.get(id))
+                        .filter(|rel| rel.external)
+                        .map(|rel| rel.target.clone());
+                    match href {
+                        Some(href) => {
+                            let mut inner = marks.to_vec();
+                            inner.insert(0, link(&href));
+                            self.runs(child, &inner, para);
+                        }
+                        None => self.runs(child, marks, para),
+                    }
+                }
+                "fldSimple" => {
+                    let instr = child.attr("instr").unwrap_or_default().to_string();
+                    self.fields.push(Field { instr, ..Field::default() });
+                    self.separate(para);
+                    self.runs(child, marks, para);
+                    self.end_field(para);
+                }
+                "ins" | "smartTag" | "customXml" => self.runs(child, marks, para),
+                "sdt" => {
+                    if let Some(content) = child.child("sdtContent") {
+                        self.runs(content, marks, para);
+                    }
+                }
+                "commentRangeStart" => self.comments += 1,
+                // `del` (tracked deletions), bookmarks, proofing marks.
+                _ => {}
+            }
+        }
+    }
+
+    fn run(&mut self, r: &Element, outer: &[Mark], para: &mut Para) {
+        let mut marks = outer.to_vec();
+        if let Some(rpr) = r.child("rPr") {
+            let style = rpr.child("rStyle").and_then(|s| s.attr("val"));
+            for m in style.and_then(|s| self.styles.chars.get(s)).into_iter().flatten() {
+                set(&mut marks, m.clone());
+            }
+            run_marks(rpr, &mut marks);
+        }
+        for child in r.elements() {
+            match child.name.as_str() {
+                "fldChar" => match child.attr("fldCharType") {
+                    Some("begin") => self.fields.push(Field::default()),
+                    Some("separate") => self.separate(para),
+                    Some("end") => self.end_field(para),
+                    _ => {}
+                },
+                "instrText" => {
+                    if let Some(field) = self.fields.last_mut().filter(|f| !f.result) {
+                        field.instr.push_str(&child.text());
+                    }
+                }
+                // A table of contents' stale entries, replaced by an outline.
+                _ if self.hidden() => {}
+                "t" => para.text(&child.text(), &marks),
+                // Tabs before any text push the paragraph to a tab stop.
+                "tab" if para.inlines.is_blank() && para.blocks.is_empty() && para.caption.is_none() => para.leading_tabs = para.leading_tabs.saturating_add(1),
+                "tab" => para.text(" ", &marks),
+                "noBreakHyphen" => para.text("\u{2011}", &marks),
+                "softHyphen" => para.text("\u{ad}", &marks),
+                "br" | "cr" => match child.attr("type") {
+                    Some("page") => para.page_break(),
+                    Some("column") => {}
+                    _ => para.hard_break(),
+                },
+                "drawing" => {
+                    if let Some(image) = self.drawing(child) {
+                        para.image(image);
+                    } else if child.find("txbx").is_some() {
+                        self.text_boxes += 1;
+                    }
+                }
+                "pict" | "object" => {
+                    if let Some(image) = child.find("imagedata").and_then(|d| self.image(d.attr("id")?, None, None)) {
+                        para.image(image);
+                    } else if child.find("txbxContent").is_some() {
+                        self.text_boxes += 1;
+                    }
+                }
+                "AlternateContent" => {
+                    // Prefer the fallback's picture; the choice is often a
+                    // shape this crate can't read.
+                    if let Some(drawing) = child.find("drawing")
+                        && let Some(image) = self.drawing(drawing)
+                    {
+                        para.image(image);
+                    } else if child.find("txbxContent").is_some() {
+                        self.text_boxes += 1;
+                    }
+                }
+                "footnoteReference" | "endnoteReference" => self.footnotes += 1,
+                _ => {}
+            }
+        }
+    }
+
+    /// The image block of a `w:drawing`, if it holds a picture.
+    fn drawing(&mut self, drawing: &Element) -> Option<Node> {
+        let blip = drawing.find("blip")?;
+        let id = blip.attr("embed")?;
+        let width = drawing.find("extent").and_then(|e| e.attr("cx")?.parse::<u64>().ok());
+        let alt = drawing
+            .find("docPr")
+            .and_then(|d| d.attr("descr").filter(|a| !a.trim().is_empty()))
+            .map(str::trim)
+            .map(String::from);
+        self.image(id, width, alt)
+    }
+
+    /// An image block for the relationship `id`, with its width (in EMUs)
+    /// as a share of the text width.
+    fn image(&mut self, id: &str, width: Option<u64>, alt: Option<String>) -> Option<Node> {
+        let rel = self.rels.get(id).filter(|r| !r.external)?;
+        let target = rel.target.clone();
+        if !self.images.contains(&target) {
+            self.images.push(target.clone());
+        }
+        let mut node = Node::new(kind::IMAGE).attr("src", target);
+        if let Some(alt) = alt {
+            node = node.attr("alt", alt);
+        }
+        if let Some(width) = width {
+            let text = self.text_width_emu;
+            let percent = (width * 100).div_ceil(text).min(100);
+            if percent < 100 {
+                node = node.attr("width", format!("{percent}%"));
+            }
+        }
+        Some(node)
+    }
+
+    fn table(&mut self, tbl: &Element) -> Option<Node> {
+        let mut rows = Vec::new();
+        let mut header = 0;
+        self.cells += 1;
+        for tr in tbl.elements().filter(|e| e.name == "tr") {
+            let is_header = tr.child("trPr").and_then(|p| p.child("tblHeader")).is_some();
+            if is_header && header == rows.len() {
+                header += 1;
+            }
+            let cells = tr
+                .elements()
+                .filter(|e| e.name == "tc")
+                .map(|tc| {
+                    let pr = tc.child("tcPr");
+                    let colspan = pr.and_then(|p| p.child("gridSpan")).and_then(|g| g.attr("val")?.parse().ok());
+                    // A vertically merged cell's continuation is left empty.
+                    let continued = pr
+                        .and_then(|p| p.child("vMerge"))
+                        .is_some_and(|v| v.attr("val").is_none_or(|v| v == "continue"));
+                    let blocks = if continued { Vec::new() } else { self.blocks(tc) };
+                    Cell { blocks, colspan: colspan.unwrap_or(1) }
+                })
+                .collect();
+            rows.push(cells);
+        }
+        self.cells -= 1;
+        table(&rows, header)
+    }
+}
+
+/// Applies a run's properties (`w:rPr`) to `marks`: a property turns its
+/// mark on, or off when its value says so (`<w:b w:val="0"/>` over a bold
+/// character style).
+fn run_marks(rpr: &Element, marks: &mut Vec<Mark>) {
+    let toggles = [
+        ("b", mark::BOLD),
+        ("i", mark::ITALIC),
+        ("u", mark::UNDERLINE),
+        ("strike", mark::STRIKE),
+        ("dstrike", mark::STRIKE),
+        ("smallCaps", mark::SMALLCAPS),
+    ];
+    for (property, name) in toggles {
+        let Some(el) = rpr.child(property) else { continue };
+        let on = el.attr("val").is_none_or(|v| !matches!(v, "0" | "false" | "off" | "none"));
+        if on {
+            set(marks, plain(name));
+        } else {
+            marks.retain(|m| m.kind != name);
+        }
+    }
+    if let Some(color) = rpr.child("color").and_then(|c| c.attr("val")).filter(|c| is_hex_color(c) && *c != "000000")
+    {
+        let mut attrs = Map::new();
+        attrs.insert("color".into(), format!("rgb(\"#{}\")", color.to_ascii_lowercase()).into());
+        set(marks, Mark { kind: mark::COLOR.into(), attrs });
+    }
+    if let Some(fill) = rpr.child("highlight").and_then(|h| h.attr("val")).filter(|v| *v != "none") {
+        let mut attrs = Map::new();
+        if let Some(fill) = highlight_fill(fill) {
+            attrs.insert("fill".into(), fill.into());
+        }
+        set(marks, Mark { kind: mark::HIGHLIGHT.into(), attrs });
+    }
+    match rpr.child("vertAlign").and_then(|v| v.attr("val")) {
+        Some("superscript") => set(marks, plain(mark::SUPER)),
+        Some("subscript") => set(marks, plain(mark::SUB)),
+        _ => {}
+    }
+}
+
+/// Adds `mark`, replacing one of the same kind.
+fn set(marks: &mut Vec<Mark>, mark: Mark) {
+    match marks.iter_mut().find(|m| m.kind == mark.kind) {
+        Some(existing) => *existing = mark,
+        None => marks.push(mark),
+    }
+}
+
+/// Whether a character style's name marks code (Word's "HTML Code",
+/// LibreOffice's "Source Text", pandoc's "Verbatim Char").
+fn is_code_style(name: &str) -> bool {
+    name.contains("code") || matches!(name, "source text" | "verbatim char" | "html typewriter")
+}
+
+fn is_hex_color(value: &str) -> bool {
+    value.len() == 6 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A Typst color for one of Word's highlight names; `None` for yellow, the
+/// default fill of `#highlight`.
+fn highlight_fill(name: &str) -> Option<String> {
+    let typst = match name {
+        "green" => "lime",
+        "cyan" => "aqua",
+        "magenta" => "fuchsia",
+        "blue" => "blue",
+        "red" => "red",
+        "darkBlue" => "navy",
+        "darkCyan" => "teal",
+        "darkGreen" => "green",
+        "darkMagenta" => "purple",
+        "darkRed" => "maroon",
+        "darkYellow" => "olive",
+        "lightGray" => "silver",
+        "darkGray" => "gray",
+        "black" => "black",
+        "white" => "white",
+        _ => return None,
+    };
+    Some(typst.to_string())
+}
+
+/// A paragraph being read: its text, images it holds, and a page break.
+#[derive(Debug, Default)]
+struct Para {
+    inlines: Inlines,
+    /// Blocks finished so far: text before an image, then the image.
+    blocks: Vec<Node>,
+    /// A page break after the paragraph's text (one before it is a block).
+    page_break: bool,
+    /// A caption's number field (`SEQ Figure`): its name, and the text after
+    /// the number, without the label (`Figure 1: `).
+    caption: Option<(String, Inlines)>,
+    /// Right after a caption's number: the separator (`: `) is dropped from
+    /// the caption text.
+    after_number: bool,
+    /// Inside a caption's number: kept in the paragraph, not the caption.
+    in_number: bool,
+    /// Tabs before any text.
+    leading_tabs: u8,
+}
+
+impl Para {
+    fn text(&mut self, text: &str, marks: &[Mark]) {
+        self.inlines.text(text, marks);
+        if self.in_number {
+            return;
+        }
+        if let Some((_, caption)) = self.caption.as_mut() {
+            let text = if self.after_number {
+                let rest = text.trim_start_matches(|c: char| c.is_whitespace() || ":.-–—".contains(c));
+                self.after_number = rest.is_empty();
+                rest
+            } else {
+                text
+            };
+            caption.text(text, marks);
+        }
+    }
+
+    fn hard_break(&mut self) {
+        self.inlines.hard_break();
+        if let Some((_, caption)) = self.caption.as_mut() {
+            caption.hard_break();
+        }
+    }
+
+    /// A block inside the paragraph (an image, an outline): the text before
+    /// it becomes its own paragraph.
+    fn block(&mut self, block: Node) {
+        let before = std::mem::take(&mut self.inlines);
+        if !before.is_blank() {
+            self.blocks.push(Node::new(kind::PARAGRAPH).with(before.finish()));
+        }
+        self.blocks.push(block);
+    }
+
+    fn image(&mut self, image: Node) {
+        self.block(image);
+    }
+
+    /// Nothing written in it: an empty line.
+    fn is_empty(&self) -> bool {
+        self.inlines.is_blank() && self.blocks.is_empty() && !self.page_break && self.caption.is_none()
+    }
+
+    /// A page break: before the text when none came yet (Word puts one at
+    /// the start of a heading to start it on a new page), else after it.
+    fn page_break(&mut self) {
+        if self.inlines.is_blank() {
+            self.block(Node::new(kind::RAW_TYPST).attr("source", "#pagebreak(weak: true)"));
+        } else {
+            self.page_break = true;
+        }
+    }
+
+    /// The paragraph's blocks; the text is a heading of `heading` level.
+    fn finish(mut self, heading: Option<u8>) -> Vec<Node> {
+        if !self.inlines.is_blank() {
+            let content = self.inlines.finish();
+            self.blocks.push(match heading {
+                Some(level) => Node::new(kind::HEADING).attr("level", level).with(content),
+                None => Node::new(kind::PARAGRAPH).with(content),
+            });
+        }
+        if self.page_break {
+            self.blocks.push(Node::new(kind::RAW_TYPST).attr("source", "#pagebreak(weak: true)"));
+        }
+        self.blocks
+    }
+}
+
+/// Builds nested lists from items given with their level.
+#[derive(Debug, Default)]
+struct ListBuilder {
+    /// Open lists, outermost first: `(ordered, first number, items)`.
+    open: Vec<(bool, u64, Vec<Node>)>,
+    /// Finished outermost lists (a bullet list followed by a numbered one).
+    done: Vec<Node>,
+}
+
+impl ListBuilder {
+    fn push(&mut self, level: u8, ordered: bool, number: u64, blocks: Vec<Node>) {
+        let depth = usize::from(level) + 1;
+        while self.open.len() > depth {
+            self.close_one();
+        }
+        if self.open.len() == depth && self.open.last().is_some_and(|(o, _, _)| *o != ordered) {
+            self.close_one();
+        }
+        while self.open.len() < depth {
+            self.open.push((ordered, number, Vec::new()));
+        }
+        if let Some((_, _, items)) = self.open.last_mut() {
+            items.push(Node::new(kind::LIST_ITEM).with(blocks));
+        }
+    }
+
+    /// Closes the innermost list into its parent's last item.
+    fn close_one(&mut self) {
+        let Some((ordered, start, items)) = self.open.pop() else { return };
+        let node = list(ordered.then_some(start), items, false);
+        match self.open.last_mut() {
+            Some((_, _, parent)) => match parent.last_mut() {
+                Some(item) => item.content.push(node),
+                None => parent.push(Node::new(kind::LIST_ITEM).with(vec![Node::new(kind::PARAGRAPH), node])),
+            },
+            None => self.done.push(node),
+        }
+    }
+
+    /// The finished lists, with everything closed.
+    fn finish(&mut self) -> Vec<Node> {
+        while !self.open.is_empty() {
+            self.close_one();
+        }
+        std::mem::take(&mut self.done)
+    }
+}
+
+/// A block's text, without marks.
+fn plain_text(node: &Node) -> String {
+    match &node.text {
+        Some(text) => text.clone(),
+        None if node.kind == kind::HARD_BREAK => "\n".into(),
+        None => node.content.iter().map(plain_text).collect(),
+    }
+}
+
+fn append_code(code: &mut Node, text: &str) {
+    match code.content.first_mut().and_then(|t| t.text.as_mut()) {
+        Some(existing) => {
+            existing.push('\n');
+            existing.push_str(text);
+        }
+        None => code.content = vec![Node::text(text, Vec::new())],
+    }
+}
+
+/// Whether `node` can be a figure's body: an image or a table.
+fn is_figure_body(node: &Node) -> bool {
+    node.kind == kind::IMAGE || raw_source(node).is_some_and(|s| s.starts_with("#table("))
+}
+
+fn raw_source(node: &Node) -> Option<&str> {
+    (node.kind == kind::RAW_TYPST).then(|| node.attrs.get("source")?.as_str()).flatten()
+}
+
+/// Puts a caption that no block after it was paired with: around the image
+/// or table before it, or as the paragraph it was.
+fn settle(out: &mut Vec<Node>, caption: Caption) {
+    if let Some(last) = out.last_mut()
+        && let Some(fig) = figure(&caption, last, false)
+    {
+        *last = fig;
+    } else {
+        out.extend(caption.original);
+    }
+}
+
+/// `#figure(..)` of an image or table with its caption, above it when
+/// `top`. `None` when `body` is neither.
+fn figure(caption: &Caption, body: &Node, top: bool) -> Option<Node> {
+    let (code, natural) = if body.kind == kind::IMAGE {
+        (markup(std::slice::from_ref(body)), "image")
+    } else {
+        (raw_source(body).filter(|s| s.starts_with("#table("))?.to_string(), "table")
+    };
+    let mut args = vec![code.strip_prefix('#').unwrap_or(&code).to_string()];
+    let kind = figure_kind(&caption.name);
+    if kind != natural {
+        args.push(format!("kind: {kind}"));
+    }
+    // Word's label as written: Typst would translate "Figure" into the
+    // text's language.
+    args.push(format!("supplement: [{}]", sequence_name(&caption.name)));
+    let text = markup(&[Node::new(kind::PARAGRAPH).with(caption.text.clone())]);
+    args.push(if top { format!("caption: figure.caption(position: top)[{text}]") } else { format!("caption: [{text}]") });
+    let source = format!("#figure(\n  {},\n)", args.join(",\n  "));
+    Some(Node::new(kind::RAW_TYPST).attr("source", source))
+}
+
+/// A caption sequence's name, safe to write as Typst markup and as a
+/// string: letters and digits only.
+fn sequence_name(name: &str) -> String {
+    let clean: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    if clean.is_empty() { "Figure".into() } else { clean }
+}
+
+/// The Typst figure kind for a caption sequence: `image` for Word's
+/// "Figure", `table` for its "Table", else the name as a custom kind
+/// (`"picture"`, `"taulukko"`). Word numbers and lists each sequence on its
+/// own, so a translated name stays a sequence of its own too.
+fn figure_kind(name: &str) -> String {
+    let name = sequence_name(name).to_lowercase();
+    match name.as_str() {
+        "figure" => "image".into(),
+        "table" => "table".into(),
+        _ => format!("\"{name}\""),
+    }
+}
+
+/// The outline for a `TOC` field's instruction: of headings (`\o`, `\u`)
+/// or of one caption sequence (`\c "Figure"`). `None` for one built from
+/// other styles (`\t`), whose entries Typst can't select; its text stays.
+fn outline_for(instr: &str) -> Option<String> {
+    let words = field_words(instr);
+    let switch = |s: &str| words.iter().position(|w| w == s);
+    let value = |s: &str| switch(s).and_then(|i| words.get(i + 1)).filter(|v| !v.starts_with('\\'));
+    if switch("\\t").is_some() {
+        return None;
+    }
+    if let Some(name) = value("\\c") {
+        return Some(format!("#outline(title: none, target: figure.where(kind: {}))", figure_kind(name)));
+    }
+    if switch("\\o").is_none() && switch("\\u").is_none() {
+        return None;
+    }
+    // `\o "1-3"`: heading levels 1 to 3.
+    let depth = value("\\o").and_then(|range| range.rsplit('-').next()?.trim().parse::<u8>().ok());
+    Some(match depth {
+        Some(depth) => format!("#outline(title: none, depth: {depth})"),
+        None => "#outline(title: none)".into(),
+    })
+}
+
+/// A field instruction's words; a quoted word loses its quotes.
+fn field_words(instr: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut chars = instr.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+        } else if c == '"' {
+            chars.next();
+            words.push(chars.by_ref().take_while(|c| *c != '"').collect());
+        } else {
+            let mut word = String::new();
+            while let Some(c) = chars.next_if(|c| !c.is_whitespace() && *c != '"') {
+                word.push(c);
+            }
+            words.push(word);
+        }
+    }
+    words
+}
+
+/// Drops the unnumbered mark from headings; when other headings are
+/// numbered, such a heading becomes `#heading(numbering: none)`.
+fn mark_unnumbered(blocks: &mut [Node], numbered: bool) {
+    for block in blocks {
+        if block.attrs.remove(UNNUMBERED).is_some() && numbered {
+            let level = block.attrs.get("level").and_then(serde_json::Value::as_u64).unwrap_or(1);
+            let text = markup(&[Node::new(kind::PARAGRAPH).with(std::mem::take(&mut block.content))]);
+            *block = Node::new(kind::RAW_TYPST)
+                .attr("source", format!("#heading(level: {level}, numbering: none)[{text}]"));
+        }
+        mark_unnumbered(&mut block.content, numbered);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mycel_doc_model::to_typst;
+
+    /// Heading 1 numbered through list 1, as Word's numbered heading
+    /// templates do.
+    const NUMBERED_HEADING: &str = r#"<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/>
+        <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:outlineLvl w:val="0"/></w:pPr></w:style>"#;
+
+    /// The Typst of `body` (`w:body` content) with the given `w:style`s and
+    /// one image relationship, `rId1`.
+    fn typst(styles: &str, body: &str) -> String {
+        let styles = Styles::read(&parse(&format!("<w:styles>{styles}</w:styles>")).expect("styles parse"));
+        let body = parse(&format!("<w:body>{body}</w:body>")).expect("body parses");
+        let rel = Rel { target: "media/a.png".into(), external: false };
+        let rels = HashMap::from([("rId1".to_string(), rel)]);
+        let mut ctx = Context::new(rels, styles, Numbering::default(), DEFAULT_TEXT_TWIPS * EMU_PER_TWIP, Vec::new(), HashMap::new());
+        to_typst(&Node::new(kind::DOC).with(ctx.body(&body))).expect("serializes").source
+    }
+
+    fn image_paragraph() -> &'static str {
+        r#"<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p>"#
+    }
+
+    /// A caption paragraph: `Figure 1: <text>` with the number as a field.
+    fn caption(sequence: &str, text: &str) -> String {
+        format!(
+            r#"<w:p><w:r><w:t xml:space="preserve">{sequence} </w:t></w:r>
+            <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> SEQ {sequence} \* ARABIC </w:instrText></w:r>
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>
+            <w:r><w:t xml:space="preserve">: {text}</w:t></w:r></w:p>"#
+        )
+    }
+
+    #[test]
+    fn a_heading_style_numbered_by_a_list_should_stay_a_heading() {
+        let body = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Intro</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr><w:r><w:t>References</w:t></w:r></w:p>"#;
+        assert_eq!(
+            typst(NUMBERED_HEADING, body),
+            "= Intro\n\n#heading(level: 1, numbering: none)[References]\n"
+        );
+    }
+
+    #[test]
+    fn headings_should_stay_plain_when_none_are_numbered() {
+        let body = r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Intro</w:t></w:r></w:p>"#;
+        assert_eq!(typst("", body), "= Intro\n");
+    }
+
+    #[test]
+    fn a_caption_below_an_image_should_make_a_figure() {
+        let body = format!("{}{}", image_paragraph(), caption("Figure", "A cat"));
+        assert_eq!(typst("", &body), "#figure(\n  image(\"media/a.png\"),\n  supplement: [Figure],\n  caption: [A cat],\n)\n");
+    }
+
+    #[test]
+    fn a_caption_above_a_table_should_make_a_figure_with_the_caption_on_top() {
+        let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let body = format!("{}<w:p/>{table}", caption("Table", "Sizes"));
+        assert_eq!(
+            typst("", &body),
+            "#figure(\n  table(\n  columns: 1,\n  [x],\n),\n  supplement: [Table],\n  caption: figure.caption(position: top)[Sizes],\n)\n"
+        );
+    }
+
+    #[test]
+    fn a_caption_of_another_sequence_should_get_its_own_kind() {
+        let body = format!("{}{}", image_paragraph(), caption("Picture", "A dog"));
+        assert!(typst("", &body).contains("  kind: \"picture\",\n  supplement: [Picture],\n"));
+    }
+
+    #[test]
+    fn a_caption_with_nothing_to_hold_should_stay_a_paragraph() {
+        assert_eq!(typst("", &caption("Figure", "Alone")), "Figure 1: Alone\n");
+    }
+
+    #[test]
+    fn a_table_of_contents_should_become_an_outline_without_its_entries() {
+        let body = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>TOC \o "1-2" \h</w:instrText></w:r>
+            <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Intro 1</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Methods 2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+            <w:p><w:r><w:t>After</w:t></w:r></w:p>"#;
+        assert_eq!(typst("", body), "#outline(title: none, depth: 2)\n\nAfter\n");
+    }
+
+    #[test]
+    fn a_page_break_before_a_heading_should_come_before_it() {
+        let body = r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:br w:type="page"/></w:r><w:r><w:t>Next</w:t></w:r></w:p>"#;
+        assert_eq!(typst("", body), "#pagebreak(weak: true)\n\n= Next\n");
+    }
+
+    #[test]
+    fn outline_for_should_follow_heading_levels() {
+        assert_eq!(outline_for(r#"TOC \o "1-3" \h \z \u"#).as_deref(), Some("#outline(title: none, depth: 3)"));
+    }
+
+    #[test]
+    fn outline_for_should_list_figures_of_a_caption_sequence() {
+        assert_eq!(
+            [r#"TOC \h \z \c "Figure""#, r#"TOC \h \z \c "Taulukko""#, r#"TOC \h \z \c "Picture""#]
+                .map(|i| outline_for(i).unwrap_or_default()),
+            [
+                "#outline(title: none, target: figure.where(kind: image))",
+                "#outline(title: none, target: figure.where(kind: \"taulukko\"))",
+                "#outline(title: none, target: figure.where(kind: \"picture\"))",
+            ]
+        );
+    }
+
+    #[test]
+    fn outline_for_should_keep_a_toc_of_styles() {
+        assert_eq!(outline_for(r#"TOC \h \z \t "Appendix title;1" \c "Appendix""#), None);
+    }
+
+    fn para(text: &str) -> String {
+        format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+    }
+
+    #[test]
+    fn empty_paragraphs_should_become_space_of_their_height() {
+        // Two empty lines of Word's default 12pt, one with 12pt after.
+        let body = format!(r#"{}<w:p/><w:p><w:pPr><w:spacing w:after="240"/></w:pPr></w:p>{}"#, para("A"), para("B"));
+        assert_eq!(typst("", &body), "A\n\n#v(36pt)\n\nB\n");
+    }
+
+    #[test]
+    fn empty_paragraphs_before_a_page_break_should_be_dropped() {
+        let body = format!(r#"{}<w:p/><w:p/><w:p><w:r><w:br w:type="page"/></w:r></w:p>{}"#, para("A"), para("B"));
+        assert_eq!(typst("", &body), "A\n\n#pagebreak(weak: true)\n\nB\n");
+    }
+
+    #[test]
+    fn a_lone_empty_paragraph_should_be_left_out() {
+        let body = format!("{}<w:p/>{}", para("A"), para("B"));
+        assert_eq!(typst("", &body), "A\n\nB\n");
+    }
+
+    #[test]
+    fn centred_neighbours_should_share_one_align() {
+        let centred = |text: &str| format!(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let body = format!("{}{}{}", centred("Title"), centred("Author"), para("Body"));
+        assert_eq!(typst("", &body), "#align(center)[\n  Title\n\n  Author\n]\n\nBody\n");
+    }
+
+    /// A paragraph with these properties (`w:pPr` content) and `text`, after
+    /// one tab when `tab`.
+    fn with_props(props: &str, tab: bool, text: &str) -> String {
+        let tab = if tab { "<w:r><w:tab/></w:r>" } else { "" };
+        format!("<w:p><w:pPr>{props}</w:pPr>{tab}<w:r><w:t>{text}</w:t></w:r></w:p>")
+    }
+
+    #[test]
+    fn leading_tabs_should_indent_to_the_tab_stop() {
+        let stop = r#"<w:tabs><w:tab w:val="left" w:pos="5216"/></w:tabs>"#;
+        let body = format!("{}{}{}", with_props(stop, true, "Name"), with_props(stop, true, "Degree"), with_props("", true, "Default"));
+        assert_eq!(typst("", &body), "#pad(left: 9.2cm)[\n  Name\n\n  Degree\n]\n\n#pad(left: 1.27cm)[\n  Default\n]\n");
+    }
+
+    #[test]
+    fn neighbours_with_their_own_spacing_should_share_it() {
+        let tight = r#"<w:spacing w:before="0" w:after="0"/>"#;
+        let styles = r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>
+            <w:pPr><w:spacing w:before="240"/></w:pPr></w:style>"#;
+        let sheet_styles = parse(&format!("<w:styles>{styles}</w:styles>")).expect("styles parse");
+        let lines = Sheet::new(Some(&sheet_styles), None, None).lines();
+        let body = parse(&format!(
+            "<w:body>{}{}{}</w:body>",
+            with_props(tight, false, "A"),
+            with_props(tight, false, "B"),
+            with_props(tight, false, "C")
+        ))
+        .expect("body parses");
+        let styles = Styles::read(&sheet_styles);
+        let mut ctx = Context::new(HashMap::new(), styles, Numbering::default(), DEFAULT_TEXT_TWIPS * EMU_PER_TWIP, Vec::new(), lines);
+        let typ = to_typst(&Node::new(kind::DOC).with(ctx.body(&body))).expect("serializes").source;
+        assert_eq!(typ, "#block[\n  #set par(spacing: 0pt)\n\n  A\n\n  B\n\n  C\n]\n");
+    }
+
+    #[test]
+    fn spacing_of_a_lone_paragraph_should_be_left_out() {
+        let body = format!("{}{}", with_props(r#"<w:spacing w:after="600"/>"#, false, "A"), para("B"));
+        assert_eq!(typst("", &body), "A\n\nB\n");
+    }
+
+    #[test]
+    fn placeholder_text_should_stay_grey() {
+        let styles = r#"<w:style w:type="character" w:styleId="PlaceholderText"><w:name w:val="Placeholder Text"/>
+            <w:rPr><w:color w:val="808080"/></w:rPr></w:style>"#;
+        let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t>Thesis title</w:t></w:r></w:p>"#;
+        assert_eq!(typst(styles, body), "#text(rgb(\"#808080\"))[Thesis title]\n");
+    }
+}

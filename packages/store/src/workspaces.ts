@@ -48,9 +48,16 @@ export class WorkspaceRegistry {
     return registry;
   }
 
-  /** Every workspace, oldest first. */
+  /**
+   * Every workspace, oldest first. The original one (no prefix) always
+   * leads: another made in the same millisecond would otherwise be ordered
+   * by its random id.
+   */
   list(): WorkspaceEntry[] {
-    return [...this.entries.values()].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    const original = (entry: WorkspaceEntry) => (entry.prefix === "" ? 0 : 1);
+    return [...this.entries.values()].sort(
+      (a, b) => original(a) - original(b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+    );
   }
 
   get(id: string): WorkspaceEntry | undefined {

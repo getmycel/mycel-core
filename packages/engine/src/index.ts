@@ -12,6 +12,8 @@ import init, {
   highlightTypst as wasmHighlightTypst,
 } from "../pkg/mycel_engine_wasm.js";
 
+export * from "./convert";
+
 export type Severity = "error" | "warning";
 
 export interface Diagnostic {

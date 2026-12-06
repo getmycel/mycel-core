@@ -6,7 +6,7 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "build:wasm": "cargo build -p mycel-engine-wasm --target wasm32-unknown-unknown --profile wasm -j 6 && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm/mycel_engine_wasm.wasm",
+    "build:wasm": "cargo build -p mycel-engine-wasm -p mycel-convert-wasm --target wasm32-unknown-unknown --profile wasm -j 6 && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg ../../target/wasm32-unknown-unknown/wasm/mycel_engine_wasm.wasm && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir pkg-convert ../../target/wasm32-unknown-unknown/wasm/mycel_convert_wasm.wasm",
     "test": "bun test"
   },
   "devDependencies": {
