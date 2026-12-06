@@ -623,6 +623,19 @@ export class Workspace {
     for (const p of gone) if (p.kind === "page") await this.storage.remove(pageName(this.prefix, p.id));
   }
 
+  /**
+   * Delete every stored document of the workspace under `prefix`: its pages
+   * and its index. It must not be open. Assets are shared between
+   * workspaces, so they stay for `collectAssets` to sort out.
+   */
+  static async erase(storage: DocStorage, prefix: string): Promise<void> {
+    const ws = await Workspace.open(storage, Date.now, prefix);
+    const pages = ws.list().filter((p) => p.kind === "page");
+    await ws.close();
+    for (const p of pages) await storage.remove(pageName(prefix, p.id));
+    await storage.remove(indexName(prefix));
+  }
+
   /** Load a page's document; close it when switching away. */
   async openPage(id: string): Promise<OpenPage> {
     const doc = new Y.Doc();

@@ -62,4 +62,37 @@ describe("workspaces", () => {
     expect(again.settings().editorLook).toBe("mycel");
     expect(changes).toBe(1);
   });
+
+  test("should_remove_a_workspace_but_never_the_last_one", async () => {
+    const registry = await WorkspaceRegistry.open(memoryStorage());
+    const first = registry.first();
+    const work = registry.create("Work");
+    expect(registry.remove("missing")).toBe(false);
+    expect(registry.remove(first.id)).toBe(true);
+    expect(registry.list().map((entry) => entry.id)).toEqual([work.id]);
+    expect(registry.first().id).toBe(work.id);
+    expect(registry.remove(work.id)).toBe(false);
+    expect(registry.list()).toHaveLength(1);
+  });
+
+  test("should_erase_one_workspaces_documents_and_leave_the_others", async () => {
+    const storage = memoryStorage();
+    const registry = await WorkspaceRegistry.open(storage);
+    const work = registry.create("Work");
+    const first = await Workspace.open(storage, Date.now, "");
+    const second = await Workspace.open(storage, Date.now, work.prefix);
+    const kept = first.create("Kept");
+    await (await first.openPage(kept)).close();
+    const folder = second.createFolder("Folder");
+    const gone = second.create("Gone", { parentId: folder });
+    await (await second.openPage(gone)).close();
+    await second.close();
+
+    await Workspace.erase(storage, work.prefix);
+
+    expect(storage.names().filter((name) => name.startsWith(work.prefix))).toEqual([]);
+    expect(storage.names()).toContain(`mycel-page-${kept}`);
+    expect(storage.names()).toContain("mycel-index");
+    expect(first.list().map((page) => page.title)).toEqual(["Kept"]);
+  });
 });

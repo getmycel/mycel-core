@@ -85,6 +85,17 @@ export class WorkspaceRegistry {
     if (entry && trimmed) this.entries.set(id, { ...entry, name: trimmed });
   }
 
+  /**
+   * Take workspace `id` off the list; its stored data is the caller's to
+   * erase (`Workspace.erase`). The last workspace can't be removed: returns
+   * whether it was.
+   */
+  remove(id: string): boolean {
+    if (!this.entries.has(id) || this.entries.size < 2) return false;
+    this.entries.delete(id);
+    return true;
+  }
+
   /** Call `listener` when the list changes; returns the unsubscribe. */
   observe(listener: () => void): () => void {
     const handler = () => listener();
