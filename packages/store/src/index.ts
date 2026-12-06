@@ -14,6 +14,7 @@ import type { Source } from "./sources";
 
 export * from "./assets";
 export * from "./sources";
+export * from "./workspaces";
 
 /**
  * A link to another page of the workspace, as a link mark's `href`. Plain
@@ -224,7 +225,6 @@ export interface InstalledPlugin {
   installedAt: number;
 }
 
-const INDEX = "mycel-index";
 
 /** Index entries written before folders existed lack the tree fields. */
 function normalize(meta: Partial<PageMeta> & { id: string }): PageMeta {
@@ -241,7 +241,19 @@ function normalize(meta: Partial<PageMeta> & { id: string }): PageMeta {
     ...meta,
   };
 }
-const pageName = (id: string) => `mycel-page-${id}`;
+/** A workspace's settings, kept in its index (so they will sync with it). */
+export interface WorkspaceSettings {
+  /**
+   * How the editor's text looks: `"template"` follows the page's template
+   * (its body font, its heading styles), `"mycel"` always uses Mycel's own
+   * look. Headings keep the numbers the template gives them either way.
+   */
+  editorLook: "template" | "mycel";
+}
+
+/** The storage names of a workspace whose names start with `prefix` (`""` for the first one). */
+const indexName = (prefix: string) => `${prefix}mycel-index`;
+const pageName = (prefix: string, id: string) => `${prefix}mycel-page-${id}`;
 
 /** The local workspace: the page index plus access to each page's document. */
 export class Workspace {
@@ -269,14 +281,22 @@ export class Workspace {
     private readonly pluginList: Y.Map<InstalledPlugin>,
     /** Host → when the user allowed documents to fetch from it. */
     private readonly hostList: Y.Map<number>,
+    /** The workspace's settings (see `WorkspaceSettings`). */
+    private readonly settingList: Y.Map<unknown>,
     private readonly closeIndex: () => Promise<void>,
     private readonly now: () => number,
+    /** What the workspace's storage names start with (see `WorkspaceEntry.prefix`). */
+    private readonly prefix: string,
   ) {}
 
-  /** Open the workspace kept in `storage`. */
-  static async open(storage: DocStorage, now: () => number = Date.now): Promise<Workspace> {
+  /**
+   * Open the workspace kept in `storage` under names starting with `prefix`
+   * (`WorkspaceEntry.prefix`; `""`, the default, is the first workspace,
+   * whose names have no prefix).
+   */
+  static async open(storage: DocStorage, now: () => number = Date.now, prefix = ""): Promise<Workspace> {
     const index = new Y.Doc();
-    const { close } = await storage.open(INDEX, index);
+    const { close } = await storage.open(indexName(prefix), index);
     return new Workspace(
       storage,
       index,
@@ -287,9 +307,29 @@ export class Workspace {
       index.getMap<LibraryFont>("fonts"),
       index.getMap<InstalledPlugin>("plugins"),
       index.getMap<number>("allowedHosts"),
+      index.getMap<unknown>("settings"),
       close,
       now,
+      prefix,
     );
+  }
+
+  /** The workspace's settings, defaults filled in. */
+  settings(): WorkspaceSettings {
+    const look = this.settingList.get("editorLook");
+    return { editorLook: look === "mycel" ? "mycel" : "template" };
+  }
+
+  /** Change one setting. */
+  setSetting<K extends keyof WorkspaceSettings>(key: K, value: WorkspaceSettings[K]): void {
+    this.settingList.set(key, value);
+  }
+
+  /** Call `listener` when a setting changes; returns the unsubscribe. */
+  observeSettings(listener: () => void): () => void {
+    const handler = () => listener();
+    this.settingList.observe(handler);
+    return () => this.settingList.unobserve(handler);
   }
 
   /** Every page and folder, most recently updated first. */
@@ -580,13 +620,13 @@ export class Workspace {
         this.pageLinks.delete(p.id);
       }
     });
-    for (const p of gone) if (p.kind === "page") await this.storage.remove(pageName(p.id));
+    for (const p of gone) if (p.kind === "page") await this.storage.remove(pageName(this.prefix, p.id));
   }
 
   /** Load a page's document; close it when switching away. */
   async openPage(id: string): Promise<OpenPage> {
     const doc = new Y.Doc();
-    const { close } = await this.storage.open(pageName(id), doc);
+    const { close } = await this.storage.open(pageName(this.prefix, id), doc);
     const files = doc.getMap<string>("files");
     const record = () => this.recordAssets(id, files);
     record();
