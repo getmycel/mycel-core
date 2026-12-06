@@ -1,6 +1,7 @@
 export * from "./schema";
 export * from "./source-view";
 export * from "./slash";
+export * from "./block-actions";
 export * from "./function-view";
 export * from "./reveal";
 export * from "./content";
