@@ -1,0 +1,45 @@
+[package]
+name = "callouts"
+version = "0.1.0"
+entrypoint = "lib.typ"
+authors = ["Mycel contributors"]
+license = "MIT OR Apache-2.0"
+description = "Note, tip, important, warning and caution boxes that set a passage apart."
+
+# No network: callouts are plain Typst.
+[tool.mycel]
+
+[[tool.mycel.commands]]
+name = "note"
+label = "Note callout"
+description = "Information worth noticing, even when skimming"
+call = "note"
+args = [{ name = "body", type = "content", positional = true, placeholder = "Something worth noticing." }]
+
+[[tool.mycel.commands]]
+name = "tip"
+label = "Tip callout"
+description = "Advice that makes something easier"
+call = "tip"
+args = [{ name = "body", type = "content", positional = true, placeholder = "A way to do this faster." }]
+
+[[tool.mycel.commands]]
+name = "important"
+label = "Important callout"
+description = "Something the reader needs to know"
+call = "important"
+args = [{ name = "body", type = "content", positional = true, placeholder = "Read this before you start." }]
+
+[[tool.mycel.commands]]
+name = "warning"
+label = "Warning callout"
+description = "Something that needs attention to avoid a problem"
+call = "warning"
+args = [{ name = "body", type = "content", positional = true, placeholder = "This can go wrong if…" }]
+
+[[tool.mycel.commands]]
+name = "caution"
+label = "Caution callout"
+description = "A risk or a step that can't be undone"
+call = "caution"
+args = [{ name = "body", type = "content", positional = true, placeholder = "This can't be undone." }]

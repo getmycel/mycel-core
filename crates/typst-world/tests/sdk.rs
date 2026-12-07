@@ -273,3 +273,29 @@ fn plugin_manifest_should_ask_for_a_missing_package() {
     let manifest = engine.plugin_manifest("@preview/not-loaded:0.1.0").expect("a request, not an error");
     assert_eq!(manifest.requests, [Request::Package { spec: "@preview/not-loaded:0.1.0".into() }]);
 }
+
+/// Mycel's callouts plugin: plain Typst, no network.
+const CALLOUTS: &str = "@mycel/callouts:0.1.0";
+
+#[test]
+fn callouts_should_render_every_kind_without_requests() {
+    let mut engine = Engine::new();
+    for (path, text) in [
+        ("/typst.toml", include_str!("../../../plugins/callouts/0.1.0/typst.toml")),
+        ("/lib.typ", include_str!("../../../plugins/callouts/0.1.0/lib.typ")),
+    ] {
+        engine.world.add_package_file(CALLOUTS, path, text.as_bytes().to_vec()).expect("valid package file");
+    }
+    engine.world.set_main(
+        "#import \"@mycel/callouts:0.1.0\": *\n\
+         #note([a])\n#tip([b])\n#important(title: [Before])[c]\n#warning([d])\n#caution(title: none)[e]",
+    );
+    let out = engine.compile();
+    assert!(out.ok, "{:?}", out.diagnostics);
+    assert_eq!(out.requests, []);
+
+    let manifest = engine.plugin_manifest(CALLOUTS).expect("a plugin");
+    assert_eq!(manifest.permissions.http, Vec::<String>::new());
+    let names: Vec<_> = manifest.commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["note", "tip", "important", "warning", "caution"]);
+}
