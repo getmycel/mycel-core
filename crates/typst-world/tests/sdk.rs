@@ -196,8 +196,8 @@ const GITHUB_CARD: &str = "@mycel/github-card:0.1.0";
 
 fn add_github_card(engine: &mut Engine) {
     for (path, text) in [
-        ("/typst.toml", include_str!("../../../plugins/github-card/typst.toml")),
-        ("/lib.typ", include_str!("../../../plugins/github-card/lib.typ")),
+        ("/typst.toml", include_str!("../../../plugins/github-card/0.1.0/typst.toml")),
+        ("/lib.typ", include_str!("../../../plugins/github-card/0.1.0/lib.typ")),
     ] {
         engine.world.add_package_file(GITHUB_CARD, path, text.as_bytes().to_vec()).expect("valid package file");
     }

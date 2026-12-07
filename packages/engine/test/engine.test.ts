@@ -586,7 +586,7 @@ describe("highlightTypst", () => {
 
 describe("plugins", () => {
   test("Mycel's GitHub card comes from the plugin catalog and describes its permissions and command", async () => {
-    const pluginDir = join(import.meta.dir, "../../../plugins/github-card");
+    const pluginDir = join(import.meta.dir, "../../../plugins/github-card/0.1.0");
     const archive = tarGz({
       "typst.toml": readFileSync(join(pluginDir, "typst.toml"), "utf8"),
       "lib.typ": readFileSync(join(pluginDir, "lib.typ"), "utf8"),
