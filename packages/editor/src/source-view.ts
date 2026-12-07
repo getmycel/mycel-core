@@ -4,11 +4,12 @@
  *
  * The node shows its source as a button (a block shows its rendering instead
  * once the host has one, see `BlockRenders`); clicking it, or pressing Enter while
- * the node is selected, swaps in a textarea. Escape cancels, blur or Mod-Enter
+ * the node is selected, swaps in a source field (a textarea, or the host's, see
+ * `SourceFieldHost`). Escape cancels, blur or Mod-Enter
  * commits (inline: Enter commits too). Committing an empty inline node
  * deletes it.
  *
- * A block keeps its rendering above the textarea while it is edited, and the
+ * A block keeps its rendering above the field while it is edited, and the
  * source goes into the document shortly after each pause in typing, so the
  * rendering follows the edit. Escape puts the original source back.
  */
@@ -44,72 +45,101 @@ export const OPEN_SOURCE_EDITOR = "mycel:edit-source";
 /** How long typing pauses before a block's source goes into the document (and recompiles). */
 const LIVE_DELAY = 300;
 
-/** Options of `SourceHighlight`. */
-export interface SourceHighlightOptions {
-  /**
-   * Typst source as highlighted HTML (escaped text, `typ-…` spans, as
-   * `typst_syntax::highlight_html` writes it); `math` for an equation's
-   * inside. `null` (the default) leaves the source fields plain.
-   */
-  highlight: ((source: string, math: boolean) => Promise<string | null>) | null;
+/** Where a source atom's Typst is typed while its editor is open. */
+export interface SourceField {
+  /** The element to insert. */
+  readonly dom: HTMLElement;
+  /** The text typed so far. */
+  value(): string;
+  /** Focus the field with all its text selected. */
+  focus(): void;
+  /** Release what the field holds (listeners, timers); its element is already out of the page. */
+  destroy(): void;
 }
 
-/**
- * Syntax highlighting in the source fields: a highlighted copy of the text
- * sits under a transparent textarea, so caret, selection and editing stay
- * the browser's own. The host supplies the highlighter (Typst's grammar, in
- * the engine).
- */
-export const SourceHighlight = Extension.create<SourceHighlightOptions>({
-  name: "mycelSourceHighlight",
+/** What a source field is opened with, and what it reports. */
+export interface SourceFieldSpec {
+  value: string;
+  /** Accessible name, e.g. "Math". */
+  label: string;
+  /** The text is an equation's inside (math syntax), not markup. */
+  math: boolean;
+  /** The field sits in a line of text (inline math, inline Typst). */
+  inline: boolean;
+  /** The text changed. */
+  onInput(): void;
+  /**
+   * A key, before the field acts on it. Returns whether the view handled it
+   * (commit, cancel, remove); the field then does nothing more with it.
+   */
+  onKey(event: KeyboardEvent): boolean;
+  /** Focus left the field. */
+  onBlur(): void;
+}
+
+/** Makes source fields; see `SourceFieldHost`. */
+export type SourceFieldFactory = (spec: SourceFieldSpec) => SourceField;
+
+/** Options of `SourceFieldHost`. */
+export interface SourceFieldHostOptions {
+  /**
+   * The host's source field, e.g. a code editor with Typst highlighting.
+   * `null` (the default) uses a plain textarea.
+   */
+  create: SourceFieldFactory | null;
+}
+
+/** Lets the host supply the field source atoms are edited in (`SourceFieldFactory`). */
+export const SourceFieldHost = Extension.create<SourceFieldHostOptions>({
+  name: "mycelSourceFieldHost",
   addOptions() {
-    return { highlight: null };
+    return { create: null };
   },
 });
 
-function highlighterOf(editor: Editor): SourceHighlightOptions["highlight"] {
-  const extension = editor.extensionManager.extensions.find((e) => e.name === SourceHighlight.name);
-  return (extension?.options as SourceHighlightOptions | undefined)?.highlight ?? null;
+function fieldFactoryOf(editor: Editor): SourceFieldFactory {
+  const extension = editor.extensionManager.extensions.find((e) => e.name === SourceFieldHost.name);
+  return (extension?.options as SourceFieldHostOptions | undefined)?.create ?? textareaField;
 }
 
-/**
- * Wraps `field` with a highlighted copy of its text underneath (when the
- * editor has a highlighter): the textarea's own text is transparent, the copy
- * shows the colours. Returns the element to insert in place of the field.
- */
-function withHighlight(field: HTMLTextAreaElement, editor: Editor, math: boolean, inline: boolean): HTMLElement {
-  const highlight = highlighterOf(editor);
-  if (!highlight) return field;
-  const box = document.createElement(inline ? "span" : "div");
-  box.className = "source-editor";
-  const copy = document.createElement("pre");
-  copy.className = "source-highlight";
-  copy.setAttribute("aria-hidden", "true");
-  field.classList.add("is-highlighted");
-  box.append(copy, field);
-  let latest = 0;
-  // A final newline in a textarea makes an empty last line; a `pre` needs a character there.
-  const tail = () => (field.value.endsWith("\n") || !field.value ? " " : "");
-  const refresh = () => {
-    copy.textContent = field.value + tail();
-    const asked = ++latest;
-    void highlight(field.value, math).then(
-      (html) => {
-        if (html === null || asked !== latest || !field.isConnected) return;
-        copy.innerHTML = html;
-        copy.append(tail());
-        copy.scrollTop = field.scrollTop;
-      },
-      () => {},
-    );
-  };
-  field.addEventListener("input", refresh);
-  field.addEventListener("scroll", () => {
-    copy.scrollTop = field.scrollTop;
-    copy.scrollLeft = field.scrollLeft;
+/** The plain source field: a textarea that grows with its text; Tab indents in a block. */
+export function textareaField(spec: SourceFieldSpec): SourceField {
+  const field = document.createElement("textarea");
+  field.className = "source-field";
+  field.value = spec.value;
+  field.spellcheck = false;
+  field.rows = 1;
+  field.setAttribute("aria-label", spec.label);
+  field.addEventListener("keydown", (event) => {
+    if (spec.onKey(event)) {
+      event.preventDefault();
+    } else if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !spec.inline) {
+      // Code indents with Tab (Shift+Tab, or Escape then Tab, still leaves the field).
+      event.preventDefault();
+      field.setRangeText("  ", field.selectionStart, field.selectionEnd, "end");
+      field.dispatchEvent(new Event("input"));
+    }
   });
-  refresh();
-  return box;
+  field.addEventListener("input", () => spec.onInput());
+  field.addEventListener("blur", () => spec.onBlur());
+  // WebKitGTK and Firefox lack `field-sizing: content`: grow the textarea by hand.
+  if (!CSS.supports("field-sizing", "content")) {
+    const grow = () => {
+      field.style.height = "auto";
+      field.style.height = `${field.scrollHeight + 2}px`;
+    };
+    field.addEventListener("input", grow);
+    queueMicrotask(grow);
+  }
+  return {
+    dom: field,
+    value: () => field.value,
+    focus() {
+      field.focus();
+      field.select();
+    },
+    destroy() {},
+  };
 }
 
 /** Builds a node view renderer for one source atom type. */
@@ -130,9 +160,7 @@ export function openSelectedSource(editor: Editor): boolean {
 class SourceView {
   readonly dom: HTMLElement;
   private readonly button: HTMLButtonElement;
-  private field: HTMLTextAreaElement | undefined;
-  /** What was inserted for the field: the field itself, or it with its highlighted copy. */
-  private fieldBox: HTMLElement | undefined;
+  private field: SourceField | undefined;
   private node: PmNode;
   /** The block's area of the page render, when the host has one. */
   private crops: readonly RenderCrop[] | undefined;
@@ -203,70 +231,71 @@ class SourceView {
 
   private open() {
     if (this.field || !this.props.editor.isEditable) return;
-    const field = document.createElement("textarea");
-    field.className = "source-field";
-    field.value = this.source;
-    field.spellcheck = false;
-    field.rows = 1;
-    field.setAttribute("aria-label", this.options.label);
-    field.addEventListener("keydown", (event) => this.onKey(event));
-    field.addEventListener("blur", () => this.close("blur"));
-    if (!this.options.inline) field.addEventListener("input", () => this.scheduleLive());
-    // WebKitGTK and Firefox lack `field-sizing: content`: grow the textarea by hand.
-    if (!CSS.supports("field-sizing", "content")) {
-      const grow = () => {
-        field.style.height = "auto";
-        field.style.height = `${field.scrollHeight + 2}px`;
-      };
-      field.addEventListener("input", grow);
-      queueMicrotask(grow);
-    }
+    const field = fieldFactoryOf(this.props.editor)({
+      value: this.source,
+      label: this.options.label,
+      math: this.options.attr === "src",
+      inline: this.options.inline,
+      onInput: () => {
+        if (!this.options.inline) this.scheduleLive();
+      },
+      onKey: (event) => this.onKey(event),
+      onBlur: () => this.close("blur"),
+    });
     this.field = field;
     this.original = this.source;
     // The source takes the block's place while it is edited (no second block below the render).
     this.button.hidden = true;
     this.button.tabIndex = -1;
     this.dom.classList.toggle("is-editing", true);
-    this.fieldBox = withHighlight(field, this.props.editor, this.options.attr === "src", this.options.inline);
-    this.dom.append(this.fieldBox);
+    this.dom.append(field.dom);
     field.focus();
-    field.select();
   }
 
-  /** Puts the textarea's source into the document after a pause, so the block recompiles. */
+  /** Puts the field's source into the document after a pause, so the block recompiles. */
   private scheduleLive() {
     clearTimeout(this.liveTimer);
     this.liveTimer = setTimeout(() => {
       this.liveTimer = undefined;
-      const field = this.field;
+      const value = this.field?.value();
       const pos = this.props.getPos();
-      if (!field || typeof pos !== "number" || field.value === this.source) return;
+      if (value === undefined || typeof pos !== "number" || value === this.source) return;
       const { view } = this.props.editor;
-      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, [this.options.attr]: field.value }));
+      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, [this.options.attr]: value }));
     }, LIVE_DELAY);
   }
 
-  private onKey(event: KeyboardEvent) {
-    const field = event.currentTarget;
-    if ((event.key === "Backspace" || event.key === "Delete") && field instanceof HTMLTextAreaElement && field.value === "") {
-      event.preventDefault();
+  /** The field's keys this view acts on; returns whether it did. */
+  private onKey(event: KeyboardEvent): boolean {
+    if ((event.key === "Backspace" || event.key === "Delete") && this.field?.value() === "") {
       this.remove(event.key === "Backspace" ? -1 : 1);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      this.close("cancel");
-    } else if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !this.options.inline) {
-      // Code indents with Tab (Shift+Tab, or Escape then Tab, still leaves the field).
-      event.preventDefault();
-      if (field instanceof HTMLTextAreaElement) {
-        field.setRangeText("  ", field.selectionStart, field.selectionEnd, "end");
-        field.dispatchEvent(new Event("input"));
-      }
-    } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey || this.options.inline)) {
-      event.preventDefault();
-      // IME: the Enter that confirms a composition must not commit.
-      if (event.isComposing || event.keyCode === 229) return;
-      this.close("finish");
+      return true;
     }
+    if (event.key === "Escape") {
+      this.close("cancel");
+      return true;
+    }
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey || this.options.inline)) {
+      // IME: the Enter that confirms a composition must not commit.
+      if (event.isComposing || event.keyCode === 229) return false;
+      this.close("finish");
+      return true;
+    }
+    return false;
+  }
+
+  /** Takes the field out of the page and releases it. Returns its last text. */
+  private dropField(): string | undefined {
+    const field = this.field;
+    if (!field) return undefined;
+    clearTimeout(this.liveTimer);
+    this.liveTimer = undefined;
+    // Cleared first: removing a focused field blurs it, and that blur must find nothing to close.
+    this.field = undefined;
+    const value = field.value();
+    field.dom.remove();
+    field.destroy();
+    return value;
   }
 
   /**
@@ -276,13 +305,7 @@ class SourceView {
    * only content leaves an empty paragraph.
    */
   private remove(direction: -1 | 1) {
-    const field = this.field;
-    if (!field) return;
-    clearTimeout(this.liveTimer);
-    this.liveTimer = undefined;
-    this.field = undefined;
-    (this.fieldBox ?? field).remove();
-    this.fieldBox = undefined;
+    if (this.dropField() === undefined) return;
     const { editor } = this.props;
     const pos = this.props.getPos();
     if (typeof pos !== "number") return;
@@ -307,13 +330,8 @@ class SourceView {
    *   focus where the user put them.
    */
   private close(how: "cancel" | "finish" | "blur") {
-    const field = this.field;
-    if (!field) return;
-    clearTimeout(this.liveTimer);
-    this.liveTimer = undefined;
-    this.field = undefined;
-    (this.fieldBox ?? field).remove();
-    this.fieldBox = undefined;
+    const typed = this.dropField();
+    if (typed === undefined) return;
     this.button.hidden = false;
     this.button.tabIndex = 0;
     this.dom.classList.remove("is-editing");
@@ -322,7 +340,7 @@ class SourceView {
     const pos = this.props.getPos();
     if (typeof pos !== "number") return;
     // Escape undoes the live updates too: back to the source the editor opened with.
-    const value = how === "cancel" ? this.original : field.value;
+    const value = how === "cancel" ? this.original : typed;
     const tr = editor.state.tr;
     if (how !== "cancel" && !value.trim() && this.options.inline) {
       tr.delete(pos, pos + this.node.nodeSize);
@@ -376,9 +394,10 @@ class SourceView {
     this.dom.classList.remove("ProseMirror-selectednode");
   }
 
-  /** Keys and clicks inside the textarea belong to it, not to ProseMirror. */
+  /** Keys, clicks and input inside the field belong to it, not to ProseMirror. */
   stopEvent(event: Event): boolean {
-    return event.target instanceof HTMLTextAreaElement || event.type === OPEN_SOURCE_EDITOR;
+    const { target } = event;
+    return event.type === OPEN_SOURCE_EDITOR || (target instanceof Node && Boolean(this.field?.dom.contains(target)));
   }
 
   ignoreMutation(): boolean {
@@ -386,7 +405,6 @@ class SourceView {
   }
 
   destroy() {
-    clearTimeout(this.liveTimer);
-    this.field = undefined;
+    this.dropField();
   }
 }
