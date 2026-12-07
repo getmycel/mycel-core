@@ -224,8 +224,8 @@ args = [{ name = "id", positional = true }, { name = "dark", type = "bool" }]
 
     #[test]
     fn github_card_should_be_a_valid_plugin() {
-        let toml = include_str!("../../../plugins/github-card/0.1.0/typst.toml");
-        let manifest = parse_manifest("@mycel/github-card:0.1.0", toml).unwrap();
+        let toml = include_str!("../../../plugins/github-card/0.2.0/typst.toml");
+        let manifest = parse_manifest("@mycel/github-card:0.2.0", toml).unwrap();
         assert_eq!(manifest.permissions.http, ["api.github.com"]);
         assert_eq!(manifest.commands[0].call, "repo-card");
     }
