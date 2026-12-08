@@ -92,7 +92,11 @@ fn every_writer_should_give_the_same_block_structure() {
         kinds
     };
     let expected = as_docx(markdown);
-    let libreoffice = kinds(&load("libreoffice.docx").doc);
+    // LibreOffice's title keeps its space above at the top of the first
+    // page, as a `#v` before it.
+    let mut libreoffice = kinds(&load("libreoffice.docx").doc);
+    assert_eq!(libreoffice.first().map(String::as_str), Some(kind::RAW_TYPST));
+    libreoffice.remove(0);
     // pandoc also writes the image's alt text as a caption below it.
     let mut pandoc = kinds(&load("pandoc.docx").doc);
     let caption = pandoc.iter().position(|k| k == kind::IMAGE).map(|i| i + 1);
