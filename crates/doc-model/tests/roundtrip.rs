@@ -725,3 +725,133 @@ fn importer_should_not_read_a_let_that_is_not_an_imported_call_as_a_class() {
         assert!(template_of(&from_typst(source)).is_none(), "{source}");
     }
 }
+
+// ---- tables -------------------------------------------------------------------
+
+fn cell(kind: &str, s: &str) -> Node {
+    Node::new(kind).with(vec![para(if s.is_empty() { vec![] } else { vec![text(s)] })])
+}
+
+fn row(kind: &str, cells: &[&str]) -> Node {
+    Node::new(kind::TABLE_ROW).with(cells.iter().map(|s| cell(kind, s)).collect())
+}
+
+#[test]
+fn importer_should_read_a_table_with_header_and_named_arguments_as_a_table_block() {
+    let source = "#table(\n  columns: (1fr, auto),\n  stroke: 0.5pt + luma(200),\n  table.header(\n    [*A*], [B],\n  ),\n  [1], [2],\n  [3], [4],\n)\n";
+    let d = from_typst(source);
+    let table = &d.content[0];
+    assert_eq!(table.kind, kind::TABLE);
+    assert_eq!(table.attrs["columns"], serde_json::json!(["1fr", "auto"]));
+    assert_eq!(table.content.len(), 3);
+    assert_eq!(table.content[0].content[0].kind, kind::TABLE_HEADER);
+}
+
+#[test]
+fn table_should_render_identically_after_round_trip() {
+    assert_typst_round_trip(
+        "#table(\n  columns: (1fr, auto, auto),\n  stroke: 0.5pt + luma(200),\n  inset: 8pt,\n  table.header(\n    [*Method*], [*Precision*], [*F1*],\n  ),\n  [Baseline], [0.72], [0.70],\n  table.cell(colspan: 2)[*Ours*], [*0.90*],\n)\n",
+    );
+    assert_typst_round_trip("#table(columns: 2, table.header[a][b], [1], [2])\n");
+    assert_typst_round_trip("#table(columns: 3, table.cell(rowspan: 2, colspan: 2)[a], [b], [c], [d], [e], [f])\n");
+    assert_typst_round_trip("#table(\n  columns: 1,\n  [one\n\n  two],\n)\n");
+}
+
+#[test]
+fn table_block_should_round_trip_through_typst() {
+    let table = Node::new(kind::TABLE)
+        .attr("columns", 3)
+        .attr("args", serde_json::to_value(vec![FnArg::named("align", "center")]).unwrap())
+        .with(vec![
+            row(kind::TABLE_HEADER, &["Name", "Value", "Note"]),
+            row(kind::TABLE_CELL, &["- a", "= b", "x ] y"]),
+            row(kind::TABLE_CELL, &["", "#c", "1. d"]),
+        ]);
+    assert_blocks_round_trip(&doc(vec![table]));
+}
+
+#[test]
+fn serializer_should_write_one_line_per_table_row() {
+    let table = Node::new(kind::TABLE)
+        .attr("columns", 2)
+        .with(vec![row(kind::TABLE_HEADER, &["A", "B"]), row(kind::TABLE_CELL, &["1", ""])]);
+    assert_eq!(typ(&doc(vec![table])), "#table(\n  columns: 2,\n  table.header([A], [B]),\n  [1], [],\n)\n");
+}
+
+#[test]
+fn serializer_should_fit_listed_column_sizes_to_the_rows() {
+    let table = Node::new(kind::TABLE)
+        .attr("columns", serde_json::json!(["1fr", "2fr", "auto"]))
+        .with(vec![row(kind::TABLE_CELL, &["a", "b"])]);
+    assert_eq!(typ(&doc(vec![table])), "#table(\n  columns: (1fr, 2fr),\n  [a], [b],\n)\n");
+}
+
+#[test]
+fn serializer_should_pad_a_short_table_row() {
+    let table = Node::new(kind::TABLE)
+        .attr("columns", 2)
+        .with(vec![row(kind::TABLE_CELL, &["a", "b"]), row(kind::TABLE_CELL, &["c"])]);
+    assert_eq!(typ(&doc(vec![table])), "#table(\n  columns: 2,\n  [a], [b],\n  [c], [],\n)\n");
+}
+
+#[test]
+fn serializer_should_record_a_span_for_each_table_cell() {
+    let table = Node::new(kind::TABLE)
+        .attr("columns", 2)
+        .with(vec![row(kind::TABLE_CELL, &["a", "bc"])]);
+    let out = to_typst(&doc(vec![table])).unwrap();
+    let span = |path: &[usize]| out.spans.iter().find(|s| s.path == path).unwrap();
+    assert_eq!(&out.source[span(&[0, 0, 1]).start..span(&[0, 0, 1]).end], "[bc]");
+    assert_eq!(&out.source[span(&[0, 0, 1, 0]).start..span(&[0, 0, 1, 0]).end], "bc");
+}
+
+#[test]
+fn importer_should_keep_tables_the_block_cannot_hold_as_function_blocks() {
+    for source in [
+        "#table(columns: 2, [a], [b], table.hline(), [c], [d])\n",
+        "#table(columns: 2, table.cell(rowspan: 2)[a], [b])\n",
+        "#table(columns: 2, [a], table.cell(colspan: 2)[b], [c])\n",
+        "#table(columns: 2, table.cell(x: 1)[a], [b])\n",
+        "#table(columns: 2, ..cells)\n",
+        "#table(columns: 2, [a])[b]\n",
+        "#table([a], [b])\n",
+        "#table(columns: 2, [a], [b], [c])\n",
+        "#table(columns: 2, $x$, [b])\n",
+        "#table(columns: (auto,) * 2, [a], [b])\n",
+        "#table(columns: 2, [- a], [b])\n",
+        "#table(columns: 2, [a], table.header([h], [i]))\n",
+        "#table(columns: 2, table.header(repeat: false, [h], [i]), [a], [b])\n",
+    ] {
+        let d = from_typst(source);
+        assert_ne!(d.content[0].kind, kind::TABLE, "{source}");
+        assert_eq!(typ(&d), source, "changed on the way: {source}");
+    }
+}
+
+#[test]
+fn importer_should_not_read_a_table_with_comments_as_a_table_block() {
+    let d = from_typst("#table(\n  columns: 2,\n  // note\n  [a], [b],\n)\n");
+    assert_ne!(d.content[0].kind, kind::TABLE);
+}
+
+#[test]
+fn serializer_should_not_pad_columns_a_rowspan_covers() {
+    let tall = Node::new(kind::TABLE_CELL).attr("rowspan", 2).with(vec![para(vec![text("a")])]);
+    let table = Node::new(kind::TABLE).attr("columns", 2).with(vec![
+        Node::new(kind::TABLE_ROW).with(vec![tall, cell(kind::TABLE_CELL, "b")]),
+        row(kind::TABLE_CELL, &["c"]),
+    ]);
+    assert_eq!(typ(&doc(vec![table])), "#table(\n  columns: 2,\n  table.cell(rowspan: 2)[a], [b],\n  [c],\n)\n");
+}
+
+#[test]
+fn table_cell_ending_in_a_line_break_should_round_trip() {
+    let broken = Node::new(kind::TABLE_CELL).with(vec![para(vec![text("a"), Node::new(kind::HARD_BREAK)])]);
+    let split = Node::new(kind::TABLE_CELL)
+        .with(vec![para(vec![text("b"), Node::new(kind::HARD_BREAK), text("c")])]);
+    let table =
+        Node::new(kind::TABLE).attr("columns", 2).with(vec![Node::new(kind::TABLE_ROW).with(vec![broken, split])]);
+    let d = doc(vec![table]);
+    render(&typ(&d));
+    assert_blocks_round_trip(&d);
+}

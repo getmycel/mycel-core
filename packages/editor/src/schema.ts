@@ -18,6 +18,8 @@ import {
 } from "@tiptap/core";
 import { functionNodeView } from "./function-view";
 import { MycelImage, type ResolveImage } from "./image";
+import { MycelTable, MycelTableCell, MycelTableHeader, MycelTableRow, outsideTableCells } from "./table";
+import HorizontalRule from "@tiptap/extension-horizontal-rule";
 import { rawDisplay } from "./raw-kind";
 import { InlineCalls, TypstColor, TypstHighlight, TypstSmallcaps, TypstSub, TypstSuper } from "./style-marks";
 import { openSelectedSource, sourceNodeView } from "./source-view";
@@ -46,6 +48,7 @@ export const BLOCK_TYPES = [
   "mathBlock",
   "rawTypst",
   "functionBlock",
+  "table",
 ] as const;
 
 /**
@@ -105,7 +108,7 @@ export const MathBlock = Node.create({
   },
   addInputRules() {
     // `$$ ` on an empty line starts a display-math block.
-    return [nodeInputRule({ find: /^\$\$\s$/, type: this.type })];
+    return outsideTableCells([nodeInputRule({ find: /^\$\$\s$/, type: this.type })]);
   },
 });
 
@@ -291,6 +294,13 @@ export const MycelStrike = Strike.extend({
   },
 });
 
+/** The divider, whose `---` rule does nothing in a table cell (it would split the table). */
+const CellSafeHorizontalRule = HorizontalRule.extend({
+  addInputRules() {
+    return outsideTableCells(this.parent?.() ?? []);
+  },
+});
+
 /** All extensions making up the Mycel editor schema. */
 export function mycelExtensions({ history = true, resolveImage }: MycelExtensionsOptions = {}): AnyExtension[] {
   return [
@@ -303,6 +313,7 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
       heading: false,
       orderedList: false,
       strike: false,
+      horizontalRule: false,
       // `mycel://page/<id>` links to another page (see `page-links.ts`).
       link: { openOnClick: false, autolink: false, protocols: ["mycel"] },
     }),
@@ -315,6 +326,7 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
     // unlike Tiptap's default, code excludes nothing.
     Code.extend({ excludes: "" }),
     MycelStrike,
+    CellSafeHorizontalRule,
     TypstColor,
     TypstHighlight,
     TypstSmallcaps,
@@ -329,6 +341,10 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
     RawTypst,
     RawInline,
     FunctionBlock,
+    MycelTable,
+    MycelTableRow,
+    MycelTableHeader,
+    MycelTableCell,
     BlockAttributes,
   ];
 }
