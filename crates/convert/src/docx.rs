@@ -42,13 +42,14 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
     let body = document.child("body").ok_or(ConvertError::MissingPart("w:body"))?;
+    let sheet = Sheet::new(styles_xml.as_ref(), theme_xml.as_ref(), fonts_xml.as_ref());
+    let lines = sheet.lines();
     let mut margin_images = Vec::new();
-    let (pages, margin_text) = pages(&mut zip, body, &rels, &mut margin_images)?;
+    let (pages, margin_text) = pages(&mut zip, body, &rels, &lines, &mut margin_images)?;
 
     let styles = styles_xml.as_ref().map_or_default(Styles::read);
     let numbering = numbering_xml.as_ref().map_or_default(Numbering::read);
-    let sheet = Sheet::new(styles_xml.as_ref(), theme_xml.as_ref(), fonts_xml.as_ref());
-    let mut ctx = Context::new(rels, styles, numbering, text_width(body), pages, sheet.lines());
+    let mut ctx = Context::new(rels, styles, numbering, text_width(body), pages, lines);
     if let Some(step) = read_xml(&mut zip, "word/settings.xml")?
         .and_then(|settings| settings.child("defaultTabStop")?.attr("val")?.parse::<u64>().ok())
     {
@@ -97,11 +98,12 @@ const TEMPLATE_FILE: &str = "template.typ";
 /// Each section's page, in order, with its header and footer read (a
 /// section without its own inherits the one before's); and whether any of
 /// them holds text beyond a page number. Their pictures' files are added
-/// to `images`.
+/// to `images`; `lines` are the paragraph styles' line heights.
 fn pages(
     zip: &mut ZipArchive<Cursor<&[u8]>>,
     body: &Element,
     rels: &HashMap<String, Rel>,
+    lines: &HashMap<String, Lines>,
     images: &mut Vec<String>,
 ) -> Result<(Vec<Page>, bool), ConvertError> {
     let mut sections = Vec::new();
@@ -117,7 +119,7 @@ fn pages(
                 .and_then(|e| rels.get(e.attr("id")?))
                 .map(|rel| rel.target.clone());
             if let Some(target) = target {
-                *margin = read_xml(zip, &format!("word/{target}"))?.map_or_default(|part| template::margin_part(&part));
+                *margin = read_xml(zip, &format!("word/{target}"))?.map_or_default(|part| template::margin_part(&part, lines));
                 resolve_images(zip, &target, margin, images)?;
             }
         }
@@ -443,6 +445,9 @@ fn text_width(body: &Element) -> u64 {
 enum Piece {
     /// A plain, heading, quote or code paragraph's blocks.
     Blocks(Option<Role>, Vec<Node>),
+    /// A heading's blocks, with its level and the space before it (points),
+    /// which Word keeps at the top of a page after a page or section break.
+    Heading(u8, f64, Vec<Node>),
     /// A list item: `(numId, level)` and its blocks.
     Item(String, u8, Vec<Node>),
     /// A table (a `rawTypst` `#table(..)`), which a caption may wrap.
@@ -456,13 +461,45 @@ enum Piece {
 impl Piece {
     /// Nothing to show: a paragraph whose content was left out.
     fn is_empty(&self) -> bool {
-        matches!(self, Piece::Blocks(_, blocks) if blocks.is_empty())
+        matches!(self, Piece::Blocks(_, blocks) | Piece::Heading(_, _, blocks) if blocks.is_empty())
     }
 
     /// A page break or a new section's page.
     fn starts_page(&self) -> bool {
         let Piece::Blocks(_, blocks) = self else { return false };
-        blocks.first().and_then(raw_source).is_some_and(|s| s.starts_with("#pagebreak") || s.starts_with("#set page"))
+        blocks.first().and_then(raw_source).is_some_and(breaks_page)
+    }
+
+    /// Ends with a page break or a new section's page, so what follows
+    /// starts a page.
+    fn ends_page(&self) -> bool {
+        let Piece::Blocks(_, blocks) = self else { return false };
+        blocks.last().and_then(raw_source).is_some_and(breaks_page)
+    }
+}
+
+/// Raw Typst that starts a new page.
+fn breaks_page(source: &str) -> bool {
+    source.starts_with("#pagebreak") || source.starts_with("#set page")
+}
+
+/// `#v(..)` of `points`, as a raw block.
+fn vertical_space(points: f64) -> Node {
+    Node::new(kind::RAW_TYPST).attr("source", format!("#v({})", template::points(points)))
+}
+
+/// A heading piece as plain blocks with its role. Typst drops a heading's
+/// space above at the top of a page, where Word keeps it after a forced
+/// break (`starts_page`): there it goes into `out` as a `#v` first.
+fn unfold_heading(out: &mut Vec<Node>, piece: Piece, starts_page: bool) -> Piece {
+    match piece {
+        Piece::Heading(level, before, blocks) => {
+            if starts_page && before > 0.0 {
+                out.push(vertical_space(before));
+            }
+            Piece::Blocks(Some(Role::Heading(level)), blocks)
+        }
+        piece => piece,
     }
 }
 
@@ -760,25 +797,38 @@ impl Context {
         // one between paragraphs is left out, as the paragraph spacing
         // stands in for it.
         let (mut blanks, mut space) = (0, 0.0);
+        // Whether what comes next starts a page: the document's start, or
+        // after a page or section break. Word keeps space there, which
+        // Typst drops at the top of a page.
+        let mut after_break = true;
+        // Whether the empty paragraphs not yet placed start a page.
+        let mut blanks_on_top = false;
         for piece in pieces {
             if let Piece::Blank(height) = piece {
                 // A caption may still be followed by its table.
                 if pending.is_none() {
                     out.extend(lists.finish());
                     last_role = None;
+                    if blanks == 0 {
+                        blanks_on_top = after_break;
+                    }
                     blanks += 1;
                     space += height;
+                    after_break = false;
                 }
                 continue;
             }
             if blanks > 0 && !piece.is_empty() {
-                // Space before a new page is lost in Word too.
-                if blanks > 1 && !piece.starts_page() {
-                    out.push(Node::new(kind::RAW_TYPST).attr("source", format!("#v({})", template::points(space))));
+                // Space before a new page is lost in Word too. A lone empty
+                // paragraph is too, unless it starts a page: paragraph
+                // spacing stands in for it elsewhere.
+                if (blanks > 1 || blanks_on_top) && !piece.starts_page() {
+                    out.push(vertical_space(space));
                 }
                 (blanks, space) = (0, 0.0);
             }
-            let piece = match (pending.take(), piece) {
+            let starts_page = if piece.is_empty() { after_break } else { std::mem::replace(&mut after_break, piece.ends_page()) };
+            let piece = match (pending.take(), unfold_heading(&mut out, piece, starts_page)) {
                 (Some(caption), Piece::Table(table)) => {
                     out.push(figure(&caption, &table, true).unwrap_or(table));
                     last_role = None;
@@ -844,7 +894,7 @@ impl Context {
                     last_role = role;
                 }
                 // Handled above.
-                Piece::Blank(_) => {}
+                Piece::Blank(_) | Piece::Heading(..) => {}
             }
         }
         out.extend(lists.finish());
@@ -894,7 +944,8 @@ impl Context {
                         heading.attrs.insert(UNNUMBERED.into(), true.into());
                     }
                 }
-                Piece::Blocks(role, blocks)
+                let before = self.style_lines(style).with(ppr.and_then(|p| p.child("spacing"))).before();
+                Piece::Heading(level, before, blocks)
             }
             _ => {
                 if role.is_none() && numbering.is_none() {
@@ -1641,6 +1692,33 @@ mod tests {
     fn empty_paragraphs_before_a_page_break_should_be_dropped() {
         let body = format!(r#"{}<w:p/><w:p/><w:p><w:r><w:br w:type="page"/></w:r></w:p>{}"#, para("A"), para("B"));
         assert_eq!(typst("", &body), "A\n\n#pagebreak(weak: true)\n\nB\n");
+    }
+
+    /// Like `typst`, with each style's line heights (`Sheet::lines`) known.
+    fn typst_with_lines(styles: &str, body: &str) -> String {
+        let sheet_styles = parse(&format!("<w:styles>{styles}</w:styles>")).expect("styles parse");
+        let lines = Sheet::new(Some(&sheet_styles), None, None).lines();
+        let body = parse(&format!("<w:body>{body}</w:body>")).expect("body parses");
+        let styles = Styles::read(&sheet_styles);
+        let mut ctx = Context::new(HashMap::new(), styles, Numbering::default(), DEFAULT_TEXT_TWIPS * EMU_PER_TWIP, Vec::new(), lines);
+        to_typst(&Node::new(kind::DOC).with(ctx.body(&body))).expect("serializes").source
+    }
+
+    #[test]
+    fn a_heading_after_a_page_break_should_keep_its_space_above() {
+        let styles = r#"<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/>
+            <w:pPr><w:spacing w:before="720"/></w:pPr></w:style>"#;
+        let heading = |text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let body = format!(r#"{}{}{}<w:p><w:r><w:br w:type="page"/></w:r></w:p>{}"#, para("A"), heading("One"), para("B"), heading("Two"));
+        // Mid-page the template's spacing does it; after the break Typst
+        // would drop it.
+        assert_eq!(typst_with_lines(styles, &body), "A\n\n= One\n\nB\n\n#pagebreak(weak: true)\n\n#v(36pt)\n\n= Two\n");
+    }
+
+    #[test]
+    fn a_lone_empty_paragraph_at_the_top_of_a_page_should_stay() {
+        let body = format!(r#"{}<w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p/>{}"#, para("A"), para("B"));
+        assert_eq!(typst("", &body), "A\n\n#pagebreak(weak: true)\n\n#v(12pt)\n\nB\n");
     }
 
     #[test]

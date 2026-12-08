@@ -277,6 +277,11 @@ impl Lines {
     pub(crate) fn spacing(self) -> f64 {
         self.before + self.after + self.leading()
     }
+
+    /// The space before such a paragraph, in points.
+    pub(crate) fn before(self) -> f64 {
+        self.before
+    }
 }
 
 #[derive(Debug)]
@@ -352,6 +357,9 @@ pub(crate) struct Margin {
     pub(crate) text: bool,
     /// Its pictures (a logo, a coloured bar), in order.
     pub(crate) images: Vec<MarginImage>,
+    /// How tall its paragraphs are, in twips: a header that reaches past
+    /// the top margin pushes the text down in Word (a footer, up).
+    pub(crate) height: u64,
 }
 
 /// A picture in a header or footer.
@@ -388,16 +396,25 @@ impl Page {
             (None, Some(align)) => Some(PageNumber { top: false, align, format }),
             (None, None) => None,
         };
+        let (header_at, footer_at) = (twips(margin, "header", 720), twips(margin, "footer", 720));
+        // The text starts below the header when the header reaches past the
+        // top margin, and ends above the footer likewise; a negative margin
+        // is exact and doesn't move.
+        let reach = |attr: &str, at: u64, part: &Margin| {
+            let given = twips(margin, attr, 1_440);
+            let exact = margin.and_then(|m| m.attr(attr)).is_some_and(|v| v.starts_with('-'));
+            if exact || part.height == 0 { given } else { given.max(at + part.height) }
+        };
         Page {
             size: (twips(size, "w", 11_906), twips(size, "h", 16_838)),
             margin: [
-                twips(margin, "top", 1_440),
+                reach("top", header_at, header),
                 twips(margin, "right", 1_440),
-                twips(margin, "bottom", 1_440),
+                reach("bottom", footer_at, footer),
                 twips(margin, "left", 1_440),
             ],
-            header: twips(margin, "header", 720),
-            footer: twips(margin, "footer", 720),
+            header: header_at,
+            footer: footer_at,
             number,
             header_images: header.images.clone(),
             footer_images: footer.images.clone(),
@@ -532,12 +549,36 @@ fn marginal(images: &[MarginImage], number: Option<&PageNumber>, top: bool, dist
 
 /// EMUs (drawing sizes) per twip.
 const EMU_PER_TWIP: u64 = 635;
+/// EMUs per point.
+const EMU_PER_PT: f64 = 12_700.0;
 
 /// What a header or footer part holds: where its page number sits (from its
 /// paragraph's alignment, or the tabs before the field: Word's header style
-/// has a centre and a right tab stop), and whether it has other text.
-pub(crate) fn margin_part(root: &Element) -> Margin {
+/// has a centre and a right tab stop), whether it has other text, and how
+/// tall it is with each paragraph's style (`lines`, `""` the normal one).
+pub(crate) fn margin_part(root: &Element, lines: &HashMap<String, Lines>) -> Margin {
     let mut out = Margin::default();
+    // Its own paragraphs, not those in its tables or text boxes.
+    let mut height = 0.0;
+    for p in root.elements().filter(|e| e.name == "p") {
+        let ppr = p.child("pPr");
+        let style = ppr.and_then(|ppr| ppr.child("pStyle")?.attr("val")).unwrap_or_default();
+        let line = lines.get(style).or_else(|| lines.get("")).copied().unwrap_or_default().with(ppr.and_then(|ppr| ppr.child("spacing")));
+        // A picture in the line (not one floating over the page) makes it taller.
+        let mut pictures = Vec::new();
+        collect(p, "inline", &mut pictures);
+        #[expect(clippy::cast_precision_loss, reason = "drawing sizes are far below 2^52 EMUs")]
+        let picture = pictures
+            .iter()
+            .filter_map(|inline| inline.child("extent")?.attr("cy")?.parse::<u64>().ok())
+            .map(|cy| cy as f64 / EMU_PER_PT)
+            .fold(0.0, f64::max);
+        height += line.height() - line.line + line.line.max(picture);
+    }
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a header's height in twips, rounded")]
+    {
+        out.height = (height * TWIPS_PER_PT).round().max(0.0) as u64;
+    }
     let mut paragraphs = Vec::new();
     collect(root, "p", &mut paragraphs);
     for p in paragraphs {
@@ -790,11 +831,13 @@ fn heading_rules(sheet: &Sheet<'_>, body: &Text, spacing: &Spacing, levels: u8, 
         text.push(format!("weight: {}", typst_str(if look.bold { "bold" } else { "regular" })));
         text.extend(look.style_args());
         rules.push(format!("show {selector}: set text({})", text.join(", ")));
-        // Word adds the next paragraph's space before to the heading's after.
+        // Word adds the next paragraph's space before to the heading's after,
+        // and the line spacing opens up the gaps around the heading's line
+        // as it does between paragraphs.
         rules.push(format!(
             "show {selector}: set block(above: {}, below: {})",
-            points(space.before.max(spacing.after + spacing.before)),
-            points(space.after + spacing.before),
+            spacing.line.with_leading(space.before.max(spacing.after + spacing.before)),
+            space.line.with_leading(space.after + spacing.before),
         ));
         if sheet.property(Some(id), "pPr", "pageBreakBefore").is_some() {
             rules.push(format!("show {selector}: it => {{ pagebreak(weak: true); it }}"));
@@ -877,13 +920,25 @@ mod tests {
             r#"<w:hdr><w:p><w:r><w:tab/></w:r><w:r><w:tab/></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>
             <w:r><w:instrText> PAGE \* MERGEFORMAT</w:instrText></w:r><w:r><w:t>17</w:t></w:r></w:p></w:hdr>"#,
         );
-        assert_eq!(margin_part(&header), Margin { number: Some("right"), text: false, images: Vec::new() });
+        assert_eq!(margin_part(&header, &HashMap::new()), Margin { number: Some("right"), text: false, images: Vec::new(), height: 240 });
     }
 
     #[test]
     fn a_header_with_words_should_say_so() {
         let header = xml(r#"<w:hdr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>Draft</w:t></w:r></w:p></w:hdr>"#);
-        assert_eq!(margin_part(&header), Margin { number: None, text: true, images: Vec::new() });
+        assert_eq!(margin_part(&header, &HashMap::new()), Margin { number: None, text: true, images: Vec::new(), height: 240 });
+    }
+
+    #[test]
+    fn a_header_past_the_top_margin_should_push_the_text_down() {
+        // Two default 12pt lines, 1cm (567 twips) from the edge, end at
+        // 567 + 480 twips: past a 1000-twip margin, within a 2000-twip one.
+        let header = margin_part(&xml("<w:hdr><w:p/><w:p/></w:hdr>"), &HashMap::new());
+        assert_eq!(header.height, 480);
+        assert_eq!(page(r#"<w:sectPr><w:pgMar w:top="1000" w:header="567"/></w:sectPr>"#, &header).margin[0], 1047);
+        assert_eq!(page(r#"<w:sectPr><w:pgMar w:top="2000" w:header="567"/></w:sectPr>"#, &header).margin[0], 2000);
+        // A negative margin is exact.
+        assert_eq!(page(r#"<w:sectPr><w:pgMar w:top="-1000" w:header="567"/></w:sectPr>"#, &header).margin[0], 1000);
     }
 
     #[test]
@@ -892,7 +947,7 @@ mod tests {
             r#"<w:hdr><w:p><w:r><w:drawing><wp:inline><wp:extent cx="1080000" cy="1080000"/>
             <a:blip r:embed="rId1"/></wp:inline></w:drawing></w:r></w:p></w:hdr>"#,
         );
-        let mut header = margin_part(&part);
+        let mut header = margin_part(&part, &HashMap::new());
         assert_eq!(header.images, vec![MarginImage { src: "rId1".into(), width: 1_080_000, align: "left" }]);
         header.images[0].src = "media/logo.png".into();
         let cover = page(r#"<w:sectPr><w:pgMar w:top="3856" w:header="567"/></w:sectPr>"#, &header);
@@ -948,7 +1003,7 @@ mod tests {
             r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="3856" w:right="567" w:bottom="851" w:left="1134"/></w:sectPr>"#,
             &Margin::default(),
         );
-        let numbered = Margin { number: Some("right"), text: false, images: Vec::new() };
+        let numbered = Margin { number: Some("right"), text: false, images: Vec::new(), height: 0 };
         let body = page(
             r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1531" w:right="1134" w:bottom="851" w:left="2268" w:header="709"/></w:sectPr>"#,
             &numbered,
