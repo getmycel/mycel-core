@@ -15,7 +15,7 @@ use zip::ZipArchive;
 
 use crate::inline::{Inlines, link, plain};
 use crate::markdown::list;
-use crate::table::{Cell, markup, table};
+use crate::table::{Cell, markup, table, table_source};
 use crate::xml::{Element, parse};
 use template::{Lines, Margin, Page, Sheet};
 
@@ -1390,7 +1390,7 @@ fn append_code(code: &mut Node, text: &str) {
 
 /// Whether `node` can be a figure's body: an image or a table.
 fn is_figure_body(node: &Node) -> bool {
-    node.kind == kind::IMAGE || raw_source(node).is_some_and(|s| s.starts_with("#table("))
+    node.kind == kind::IMAGE || table_source(node).is_some()
 }
 
 fn raw_source(node: &Node) -> Option<&str> {
@@ -1415,7 +1415,7 @@ fn figure(caption: &Caption, body: &Node, top: bool) -> Option<Node> {
     let (code, natural) = if body.kind == kind::IMAGE {
         (markup(std::slice::from_ref(body)), "image")
     } else {
-        (raw_source(body).filter(|s| s.starts_with("#table("))?.to_string(), "table")
+        (table_source(body)?, "table")
     };
     let mut args = vec![code.strip_prefix('#').unwrap_or(&code).to_string()];
     let kind = figure_kind(&caption.name);

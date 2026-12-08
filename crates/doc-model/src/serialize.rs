@@ -309,6 +309,7 @@ impl Writer {
             }
             kind::RAW_TYPST => self.code(node.str_attr("source").unwrap_or_default()),
             kind::FUNCTION_BLOCK => self.function(node, path)?,
+            kind::TABLE => self.table(node, path),
             other => {
                 return Err(SerializeError::UnknownNode { kind: other.into(), path: path.clone() });
             }
@@ -464,6 +465,134 @@ impl Writer {
             self.code("]");
         }
         Ok(())
+    }
+
+    /// `#table(..)`: `columns`, the other named arguments, the leading header
+    /// rows in `table.header(..)`, then one line per row. The column count
+    /// comes from the rows, so adding or removing a column keeps the call
+    /// valid; listed track sizes are padded with `auto` or cut to fit.
+    fn table(&mut self, node: &Node, path: &mut Vec<usize>) {
+        let count = node.content.iter().map(row_width).max().unwrap_or(1).max(1);
+        let gaps = row_gaps(&node.content, count);
+        let columns = match node.attrs.get("columns").and_then(serde_json::Value::as_array) {
+            Some(tracks) => {
+                let mut tracks: Vec<&str> = tracks.iter().map(|t| t.as_str().unwrap_or("auto")).collect();
+                tracks.resize(count, "auto");
+                if count == 1 { format!("({},)", tracks[0]) } else { format!("({})", tracks.join(", ")) }
+            }
+            None => count.to_string(),
+        };
+        let args: Vec<FnArg> =
+            node.attrs.get("args").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        let headers = node
+            .content
+            .iter()
+            .take_while(|row| !row.content.is_empty() && row.content.iter().all(|c| c.kind == kind::TABLE_HEADER))
+            .count()
+            // A table of only header rows keeps its last row as the body.
+            .min(node.content.len().saturating_sub(1));
+
+        self.code("#table(");
+        self.indent += 2;
+        self.newline();
+        self.code(&format!("columns: {columns},"));
+        for arg in &args {
+            self.newline();
+            self.code(&format!("{},", format_arg(arg)));
+        }
+        if headers > 0 {
+            self.newline();
+            self.code("table.header(");
+            if headers == 1 {
+                self.table_row(&node.content[0], path, 0, gaps[0]);
+            } else {
+                self.indent += 2;
+                for (r, row) in node.content[..headers].iter().enumerate() {
+                    self.newline();
+                    self.table_row(row, path, r, gaps[r]);
+                    self.code(",");
+                }
+                self.indent -= 2;
+                self.newline();
+            }
+            self.code("),");
+        }
+        for (r, row) in node.content.iter().enumerate().skip(headers) {
+            self.newline();
+            self.table_row(row, path, r, gaps[r]);
+            self.code(",");
+        }
+        self.indent -= 2;
+        self.newline();
+        self.code(")");
+    }
+
+    /// One row's cells, separated by `, `, with a span for the row, each cell
+    /// and each cell paragraph.
+    fn table_row(&mut self, row: &Node, path: &mut Vec<usize>, index: usize, gaps: usize) {
+        path.push(index);
+        let start = self.out.len();
+        for (c, cell) in row.content.iter().enumerate() {
+            if c > 0 {
+                self.raw(", ");
+            }
+            path.push(c);
+            self.table_cell(cell, path);
+            path.pop();
+        }
+        // A short row would let Typst's auto-placement pull the next row's
+        // cells up into it.
+        for pad in 0..gaps {
+            self.raw(if pad == 0 && row.content.is_empty() { "[]" } else { ", []" });
+        }
+        self.push_span(row, path, start);
+        path.pop();
+    }
+
+    fn table_cell(&mut self, cell: &Node, path: &mut Vec<usize>) {
+        let start = self.out.len();
+        let spans: Vec<String> = ["colspan", "rowspan"]
+            .into_iter()
+            .filter_map(|name| cell.u64_attr(name).filter(|&n| n > 1).map(|n| format!("{name}: {n}")))
+            .collect();
+        if spans.is_empty() {
+            self.code("[");
+        } else {
+            self.code(&format!("table.cell({})[", spans.join(", ")));
+        }
+        let mut first = true;
+        for (p, paragraph) in cell.content.iter().enumerate() {
+            if is_empty_paragraph(paragraph) {
+                continue;
+            }
+            // Paragraphs in a cell are split by a blank line, as anywhere.
+            if !first {
+                self.blank_line();
+            }
+            first = false;
+            path.push(p);
+            let para_start = self.out.len();
+            self.line_start = true;
+            self.inline(&paragraph.content);
+            // A line break ending the cell is written `\`: keep it from
+            // escaping the closing `]`.
+            if paragraph.content.last().is_some_and(|n| n.kind == kind::HARD_BREAK) {
+                self.raw(" ");
+            }
+            self.push_span(paragraph, path, para_start);
+            path.pop();
+        }
+        self.code("]");
+        self.push_span(cell, path, start);
+    }
+
+    fn push_span(&mut self, node: &Node, path: &[usize], start: usize) {
+        self.spans.push(BlockSpan {
+            path: path.to_vec(),
+            id: node.str_attr("id").map(str::to_string),
+            start,
+            end: self.out.len(),
+        });
     }
 
     // ---- inline content -------------------------------------------------
@@ -762,6 +891,42 @@ fn is_wordy(c: Option<char>) -> bool {
 
 fn is_ident_continue(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '-'
+}
+
+/// A table cell's `colspan` or `rowspan` (at least 1).
+fn cell_span(cell: &Node, name: &str) -> usize {
+    cell.u64_attr(name).and_then(|n| usize::try_from(n).ok()).unwrap_or(1).max(1)
+}
+
+/// The columns a table row's own cells cover: their `colspan`s added up.
+fn row_width(row: &Node) -> usize {
+    row.content.iter().map(|cell| cell_span(cell, "colspan")).sum()
+}
+
+/// For each row, the empty cells it needs to be full: the columns that
+/// neither its cells nor a rowspan from a row above take. Without them,
+/// Typst's auto-placement would pull the next row's cells up.
+fn row_gaps(rows: &[Node], columns: usize) -> Vec<usize> {
+    // Per column: for how many rows, from the current one, a cell above
+    // still covers it.
+    let mut above = vec![0_usize; columns];
+    rows.iter()
+        .map(|row| {
+            let mut taken: Vec<bool> = above.iter().map(|n| *n > 0).collect();
+            for cell in &row.content {
+                let Some(start) = taken.iter().position(|t| !t) else { break };
+                let end = (start + cell_span(cell, "colspan")).min(columns);
+                for c in start..end {
+                    taken[c] = true;
+                    above[c] = cell_span(cell, "rowspan");
+                }
+            }
+            for n in &mut above {
+                *n = n.saturating_sub(1);
+            }
+            taken.iter().filter(|t| !**t).count()
+        })
+        .collect()
 }
 
 fn is_empty_paragraph(node: &Node) -> bool {

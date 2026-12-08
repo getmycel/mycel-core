@@ -23,6 +23,8 @@ export const EmptyLineHint = Extension.create({
             const { $from } = selection;
             const block = $from.parent;
             if (block.type.name !== "paragraph" || block.content.size > 0 || $from.depth === 0) return null;
+            // The block menu the hint points at is off in table cells.
+            if ($from.depth > 1 && $from.node(-1).type.spec.tableRole) return null;
             const start = $from.before();
             return DecorationSet.create(state.doc, [Decoration.node(start, start + block.nodeSize, { class: "is-empty-line" })]);
           },

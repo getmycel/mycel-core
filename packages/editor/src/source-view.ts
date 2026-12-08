@@ -20,6 +20,7 @@ import type { Decoration } from "@tiptap/pm/view";
 import { type RenderCrop, blockRenderOf, cropsKey, showRender } from "./block-render";
 import type { RawDisplay } from "./raw-kind";
 import { type ResolvedReference, referenceOf, referenceText } from "./references";
+import { isTableCall, openTableAsBlocks } from "./table";
 
 /** How one atom type displays and edits its source. */
 export interface SourceViewOptions {
@@ -191,6 +192,15 @@ class SourceView {
     this.button.addEventListener("click", (event) => {
       // Ctrl/⌘-click on a reference jumps to its target (`References`) instead.
       if ((event.ctrlKey || event.metaKey) && this.reference?.target?.path) return;
+      // A `#table(..)` the table block can hold opens as one; others as source.
+      const pos = this.props.getPos();
+      const rawTable = this.node.type.name === "rawTypst" && isTableCall(this.source);
+      if (rawTable && typeof pos === "number" && !this.field) {
+        void openTableAsBlocks(this.props.editor, pos, this.node, this.source).then((opened) => {
+          if (!opened) this.open();
+        });
+        return;
+      }
       this.open();
     });
     this.dom.append(this.button);
