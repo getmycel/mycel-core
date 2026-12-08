@@ -34,6 +34,14 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "math", label: "Math", hint: "$ $", keywords: "equation formula", run: (e) => e.chain().focus().insertContent({ type: "mathBlock" }).run() },
   { id: "typst", label: "Typst code", hint: "#", keywords: "raw source function", run: (e) => e.chain().focus().insertContent({ type: "rawTypst" }).run() },
   { id: "divider", label: "Divider", hint: "#line", keywords: "hr horizontal rule line", run: (e) => e.chain().focus().setHorizontalRule().run() },
+  {
+    id: "table",
+    label: "Table",
+    hint: "#table",
+    keywords: "grid rows columns cells",
+    run: (e) =>
+      e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).updateAttributes("table", { columns: 3 }).run(),
+  },
 ];
 
 /** A function call block; an empty `name` opens the call editor right away. */
@@ -337,6 +345,8 @@ function slashText(state: EditorState): { text: string; from: number; to: number
   const { $from } = selection;
   const parent = $from.parent;
   if (parent.type.name !== "paragraph" || $from.parentOffset !== parent.content.size) return undefined;
+  // A table cell holds paragraphs only: none of the blocks fit there.
+  if ($from.depth > 1 && $from.node(-1).type.spec.tableRole) return undefined;
   const text = parent.textContent;
   const query = /^\/[^\n/]{0,30}$|^#[\p{L}_][\p{L}\p{N}_-]{0,29}$|^#$/u;
   if (!query.test(text) || parent.childCount > 1) return undefined;

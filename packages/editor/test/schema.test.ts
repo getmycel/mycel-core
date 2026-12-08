@@ -38,6 +38,8 @@ function normalize(value: unknown): unknown {
         if (attr === null || attr === false) continue;
         if (Array.isArray(attr) && attr.length === 0) continue;
         if (node.type === "link" && LINK_DEFAULTS.has(name)) continue;
+        // Table cells span one column and row unless the importer says more.
+        if ((name === "colspan" || name === "rowspan") && attr === 1) continue;
         attrs[name] = attr;
       }
       if (Object.keys(attrs).length > 0) out.attrs = attrs;
