@@ -14,6 +14,7 @@ import { NodeSelection } from "@tiptap/pm/state";
 import type { Decoration } from "@tiptap/pm/view";
 import { type RenderCrop, blockRenderOf, cropsKey, showRender } from "./block-render";
 import { OPEN_SOURCE_EDITOR } from "./source-view";
+import { openTableAsBlocks } from "./table";
 
 /** One argument; `name` is `null` for a positional argument. `value` is Typst code. */
 export interface FunctionArg {
@@ -123,6 +124,17 @@ class FunctionView {
 
   private open() {
     if (this.form || !this.props.editor.isEditable) return;
+    if (this.editsAsSource && this.node.attrs.name === "table") {
+      // A table the table block can hold opens as one; any other stays source.
+      const pos = this.props.getPos();
+      const source = callSource("table", this.args);
+      if (typeof pos === "number") {
+        void openTableAsBlocks(this.props.editor, pos, this.node, source).then((opened) => {
+          if (!opened) this.editAsSource();
+        });
+        return;
+      }
+    }
     if (this.editsAsSource && this.editAsSource()) return;
     const form = document.createElement("form");
     form.className = "function-form";

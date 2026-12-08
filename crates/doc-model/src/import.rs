@@ -10,6 +10,8 @@ use typst_syntax::{SyntaxKind, SyntaxNode};
 
 use crate::model::{Class, Closure, FnArg, Mark, Node, Template, kind, mark};
 
+mod table;
+
 /// Parse Typst source into a `doc` node.
 ///
 /// Never fails: unparseable or unsupported syntax is preserved as raw Typst.
@@ -819,6 +821,11 @@ fn code_expr_block(expr: &SyntaxNode, source: &str) -> Node {
         return raw_block(source);
     };
     let name = src(callee.to_untyped());
+    if name == "table"
+        && let Some(table) = table::table(call.args())
+    {
+        return table;
+    }
 
     match (name.as_str(), args.as_slice(), trailing.as_slice()) {
         ("line", [FnArg { name: Some(n), value, .. }], []) if n == "length" && value == "100%" => {
