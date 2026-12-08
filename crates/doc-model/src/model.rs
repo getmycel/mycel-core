@@ -45,6 +45,18 @@ pub mod kind {
     /// Attributes `name`, `args` ([`super::FnArg`] list) and `hasBody`;
     /// the body is the node's block content.
     pub const FUNCTION_BLOCK: &str = "functionBlock";
+    /// A `#table(..)` of [`TABLE_ROW`]s. Attribute `columns`: a count, or an
+    /// array of track sizes as Typst code (`["1fr", "auto"]`); attribute
+    /// `args`: the call's other named arguments ([`super::FnArg`] list),
+    /// verbatim. Leading rows of [`TABLE_HEADER`] cells are its
+    /// `table.header(..)`.
+    pub const TABLE: &str = "table";
+    /// A row of [`TABLE_CELL`]s and [`TABLE_HEADER`]s.
+    pub const TABLE_ROW: &str = "tableRow";
+    /// A table cell holding paragraphs; attribute `colspan` (default 1).
+    pub const TABLE_CELL: &str = "tableCell";
+    /// A cell of the table's header rows; attributes as [`TABLE_CELL`].
+    pub const TABLE_HEADER: &str = "tableHeader";
 }
 
 /// Mark type names.
