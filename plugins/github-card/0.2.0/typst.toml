@@ -1,0 +1,24 @@
+[package]
+name = "github-card"
+version = "0.2.0"
+entrypoint = "lib.typ"
+authors = ["Mycel contributors"]
+license = "MIT OR Apache-2.0"
+description = "Cards for GitHub repositories, issues and pull requests, fetched live."
+
+[tool.mycel]
+permissions = { http = ["api.github.com"] }
+
+[[tool.mycel.commands]]
+name = "github"
+label = "GitHub repo card"
+description = "Cards for GitHub repositories, issues and pull requests, fetched live."
+call = "repo-card"
+args = [{ name = "repo", type = "string", positional = true, placeholder = "typst/typst" }]
+
+[[tool.mycel.commands]]
+name = "issue"
+label = "GitHub issue or PR card"
+description = "A live card for a GitHub issue or pull request: title, state, author and labels"
+call = "issue-card"
+args = [{ name = "issue", type = "string", positional = true, placeholder = "typst/typst#1" }]

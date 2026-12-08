@@ -192,12 +192,12 @@ fn recompile_is_incremental() {
 }
 
 /// Mycel's GitHub card plugin, as the app's plugin catalog serves it.
-const GITHUB_CARD: &str = "@mycel/github-card:0.1.0";
+const GITHUB_CARD: &str = "@mycel/github-card:0.2.0";
 
 fn add_github_card(engine: &mut Engine) {
     for (path, text) in [
-        ("/typst.toml", include_str!("../../../plugins/github-card/typst.toml")),
-        ("/lib.typ", include_str!("../../../plugins/github-card/lib.typ")),
+        ("/typst.toml", include_str!("../../../plugins/github-card/0.2.0/typst.toml")),
+        ("/lib.typ", include_str!("../../../plugins/github-card/0.2.0/lib.typ")),
     ] {
         engine.world.add_package_file(GITHUB_CARD, path, text.as_bytes().to_vec()).expect("valid package file");
     }
@@ -206,7 +206,7 @@ fn add_github_card(engine: &mut Engine) {
 #[test]
 fn github_card_should_be_fetched_like_a_package_then_fetch_the_repo() {
     let mut engine = Engine::new();
-    engine.world.set_main("#import \"@mycel/github-card:0.1.0\": repo-card\n#repo-card(\"typst/typst\")");
+    engine.world.set_main("#import \"@mycel/github-card:0.2.0\": repo-card\n#repo-card(\"typst/typst\")");
 
     // Plugins aren't built in: the host fetches the package first.
     let first = engine.compile();
@@ -235,7 +235,7 @@ fn github_card_should_be_fetched_like_a_package_then_fetch_the_repo() {
 #[test]
 fn github_card_should_show_githubs_message_when_rate_limited() {
     let mut engine = Engine::new();
-    engine.world.set_main("#import \"@mycel/github-card:0.1.0\": repo-card\n#repo-card(\"typst/typst\")");
+    engine.world.set_main("#import \"@mycel/github-card:0.2.0\": repo-card\n#repo-card(\"typst/typst\")");
     add_github_card(&mut engine);
     let (kind, key, _) = resource_request(&engine.compile().requests);
 
@@ -272,4 +272,66 @@ fn plugin_manifest_should_ask_for_a_missing_package() {
     let engine = Engine::new();
     let manifest = engine.plugin_manifest("@preview/not-loaded:0.1.0").expect("a request, not an error");
     assert_eq!(manifest.requests, [Request::Package { spec: "@preview/not-loaded:0.1.0".into() }]);
+}
+
+#[test]
+fn issue_card_should_fetch_the_issue_and_render_a_merged_pull_request() {
+    let mut engine = Engine::new();
+    engine.world.set_main("#import \"@mycel/github-card:0.2.0\": issue-card\n#issue-card(\"typst/typst#1\")");
+    add_github_card(&mut engine);
+    let (kind, key, descriptor) = resource_request(&engine.compile().requests);
+    assert_eq!(descriptor["url"], "https://api.github.com/repos/typst/typst/issues/1");
+
+    engine.world.resolve_resource(
+        &kind,
+        &key,
+        ok_json(
+            r#"{"number":1,"title":"Add named tuples","state":"closed","comments":1,
+                "user":{"login":"reknih"},"labels":[{"name":"bug","color":"d73a4a"}],
+                "pull_request":{"merged_at":"2020-07-15T21:49:46Z"}}"#,
+        ),
+    );
+    let out = engine.compile();
+    assert!(out.ok, "{:?}", out.diagnostics);
+    assert_eq!(out.requests, []);
+}
+
+#[test]
+fn issue_card_should_refuse_a_reference_without_a_number() {
+    let mut engine = Engine::new();
+    engine.world.set_main("#import \"@mycel/github-card:0.2.0\": issue-card\n#issue-card(\"typst/typst\")");
+    add_github_card(&mut engine);
+    let out = engine.compile();
+    assert!(!out.ok);
+    assert!(
+        out.diagnostics.iter().any(|d| d.message.contains("owner/name#number")),
+        "{:?}",
+        out.diagnostics
+    );
+}
+
+/// Mycel's callouts plugin: plain Typst, no network.
+const CALLOUTS: &str = "@mycel/callouts:0.1.0";
+
+#[test]
+fn callouts_should_render_every_kind_without_requests() {
+    let mut engine = Engine::new();
+    for (path, text) in [
+        ("/typst.toml", include_str!("../../../plugins/callouts/0.1.0/typst.toml")),
+        ("/lib.typ", include_str!("../../../plugins/callouts/0.1.0/lib.typ")),
+    ] {
+        engine.world.add_package_file(CALLOUTS, path, text.as_bytes().to_vec()).expect("valid package file");
+    }
+    engine.world.set_main(
+        "#import \"@mycel/callouts:0.1.0\": *\n\
+         #note([a])\n#tip([b])\n#important(title: [Before])[c]\n#warning([d])\n#caution(title: none)[e]",
+    );
+    let out = engine.compile();
+    assert!(out.ok, "{:?}", out.diagnostics);
+    assert_eq!(out.requests, []);
+
+    let manifest = engine.plugin_manifest(CALLOUTS).expect("a plugin");
+    assert_eq!(manifest.permissions.http, Vec::<String>::new());
+    let names: Vec<_> = manifest.commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["note", "tip", "important", "warning", "caution"]);
 }
