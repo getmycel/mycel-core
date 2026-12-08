@@ -8,6 +8,7 @@
  * adds it); the look is a node decoration's inline style. Sizes are relative
  * to the body text, so they follow the editor's own text size.
  */
+import { dispatchMeta } from "./view-meta";
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
@@ -142,7 +143,7 @@ function mapLooks(state: LookState, tr: Transaction): LookState {
 /** Replace the heading looks (after a compile; empty headings clear them). */
 export function setHeadingLooks(editor: Editor, looks: HeadingLooks): void {
   if (editor.isDestroyed) return;
-  editor.view.dispatch(editor.state.tr.setMeta(lookKey, looks).setMeta("addToHistory", false));
+  dispatchMeta(editor, lookKey, looks);
 }
 
 /** Shows the heading looks set with `setHeadingLooks`; edits move them along until the next compile. */
