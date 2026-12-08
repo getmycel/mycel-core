@@ -9,6 +9,7 @@
  * current title, opens the page on Ctrl/⌘-click, and offers a `[[` menu
  * that searches the workspace's pages and inserts a link to one.
  */
+import { dispatchMeta } from "./view-meta";
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
@@ -179,5 +180,5 @@ export const PageLinks = Extension.create<PageLinksOptions>({
 /** Redraw page links after the workspace's pages changed (titles, deletions). */
 export function refreshPageLinks(editor: Editor): void {
   if (editor.isDestroyed) return;
-  editor.view.dispatch(editor.state.tr.setMeta(pageLinksKey, true).setMeta("addToHistory", false));
+  dispatchMeta(editor, pageLinksKey, true);
 }
