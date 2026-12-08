@@ -11,6 +11,7 @@
  * decoration (see `blockRenderOf`). Edits move the decorations along with
  * their blocks until the next compile replaces them.
  */
+import { dispatchMeta } from "./view-meta";
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -68,7 +69,7 @@ export function setBlockRenders(editor: Editor, renders: readonly BlockRender[])
   if (editor.isDestroyed) return;
   const current = renderKey.getState(editor.state);
   if (!renders.length && (!current || current === DecorationSet.empty)) return;
-  editor.view.dispatch(editor.state.tr.setMeta(renderKey, renders).setMeta("addToHistory", false));
+  dispatchMeta(editor, renderKey, renders);
 }
 
 /** The crops a node view's decorations carry, if any. */
