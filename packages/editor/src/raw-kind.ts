@@ -6,7 +6,8 @@
 
 /** How a raw Typst block displays when it has no rendering. */
 export interface RawDisplay {
-  kind: "comment" | "import";
+  /** A one-line comment reads as a quiet aside; a longer one (`note`) as a note. */
+  kind: "comment" | "note" | "import";
   /** The text shown in place of the source. */
   text: string;
 }
@@ -71,7 +72,7 @@ function importText(source: string): string | undefined {
 /** How `source` displays when it draws nothing, or `undefined` to show it as code. */
 export function rawDisplay(source: string): RawDisplay | undefined {
   const comment = commentText(source);
-  if (comment !== undefined) return { kind: "comment", text: comment };
+  if (comment !== undefined) return { kind: comment.includes("\n") ? "note" : "comment", text: comment };
   const imports = importText(source);
   if (imports !== undefined) return { kind: "import", text: imports };
   return undefined;
