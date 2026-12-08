@@ -9,6 +9,7 @@
  * read what a reference resolves to from a node decoration
  * (`referenceOf`), as block renders do.
  */
+import { dispatchMeta } from "./view-meta";
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -448,14 +449,14 @@ function decorate(
 export function setCitations(editor: Editor, citations: readonly ReferenceTarget[]): void {
   if (editor.isDestroyed) return;
   const meta: Partial<ReferenceState> = { citations: new Map(citations.map((t) => [t.key, t])) };
-  editor.view.dispatch(editor.state.tr.setMeta(referenceKeyPlugin, meta).setMeta("addToHistory", false));
+  dispatchMeta(editor, referenceKeyPlugin, meta);
 }
 
 /** Replace the printed texts of references, after a compile. */
 export function setRenderedReferences(editor: Editor, references: readonly RenderedReference[]): void {
   if (editor.isDestroyed) return;
   const meta: Partial<ReferenceState> = { rendered: new Map(references.map((r) => [renderedKey(r.path, r.index), r.text])) };
-  editor.view.dispatch(editor.state.tr.setMeta(referenceKeyPlugin, meta).setMeta("addToHistory", false));
+  dispatchMeta(editor, referenceKeyPlugin, meta);
 }
 
 /** Every reference target: the document's labels and the bibliography entries. */

@@ -3,9 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { rawDisplay } from "../src/raw-kind";
 
 describe("rawDisplay", () => {
-  test("should_show_line_comments_without_their_markers", () => {
+  test("should_show_line_comments_without_their_markers_as_a_note", () => {
     expect(rawDisplay("// Example usage of the template\n// Compile with: typst compile main.typ")).toEqual({
-      kind: "comment",
+      kind: "note",
       text: "Example usage of the template\nCompile with: typst compile main.typ",
     });
   });
@@ -16,7 +16,7 @@ describe("rawDisplay", () => {
   });
 
   test("should_read_a_block_comment", () => {
-    expect(rawDisplay("/* A note\n * on two lines */")).toEqual({ kind: "comment", text: "A note\non two lines" });
+    expect(rawDisplay("/* A note\n * on two lines */")).toEqual({ kind: "note", text: "A note\non two lines" });
   });
 
   test("should_describe_imports_by_package_name", () => {

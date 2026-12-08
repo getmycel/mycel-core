@@ -20,5 +20,6 @@ export * from "./bibtex";
 export * from "./trigger-menu";
 export * from "./page-links";
 export * from "./heading-look";
+export * from "./empty-line";
 export * from "./style-marks";
 export * from "./yjs-docs";
