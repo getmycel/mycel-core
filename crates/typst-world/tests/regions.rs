@@ -579,3 +579,22 @@ fn layout_regions_should_give_nothing_when_the_template_puts_the_body_in_a_conta
 
     assert!(regions.rects.iter().all(Vec::is_empty), "{:?}", regions.rects);
 }
+
+#[test]
+fn editor_regions_should_keep_the_text_area_inside_the_page_when_a_cover_bleeds_past_it() {
+    // A cover whose background runs past the page edges, as a template's
+    // cover image does: the editor's relayout would get negative margins and
+    // cut the left of every block.
+    let doc = "#import \"/cover.typ\": cover\n#cover\n#set par(justify: true)\n#lorem(60)";
+    let mut engine = Engine::new();
+    let cover = "#let cover = page(background: place(dx: -30pt, dy: -10pt, rect(width: 260pt, height: 320pt, fill: blue)))[]";
+    engine.world.set_file("/cover.typ", cover.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_file("/doc.typ", doc.as_bytes().to_vec()).expect("valid path");
+    engine.world.set_main(&format!("{PAGE}#include \"/doc.typ\"\n"));
+    assert!(engine.compile().ok);
+
+    let found = engine.editor_regions("/doc.typ", &[range_of(doc, "#lorem(60)")], 0.0);
+
+    let area = found.text_area.expect("a text area");
+    assert!((area.left - 20.0).abs() < 2.0 && (area.right - 20.0).abs() < 2.0, "{area:?}");
+}

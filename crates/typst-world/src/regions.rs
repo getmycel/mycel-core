@@ -441,7 +441,7 @@ pub(crate) fn editor_regions(pages: &[typst_layout::Page], source: &Source, rang
     let rects = rects_of(&items, source, ranges, pad);
     let text_area = items
         .iter()
-        .filter_map(|page| page.column.map(|area| (page, area)))
+        .filter_map(|page| own_area(page).map(|area| (page, area)))
         .max_by(|(_, a), (_, b)| (a.max.x - a.min.x).to_pt().total_cmp(&(b.max.x - b.min.x).to_pt()))
         .map(|(page, area)| TextArea {
             page_width: page.width.to_pt(),
@@ -468,6 +468,17 @@ pub(crate) fn editor_regions(pages: &[typst_layout::Page], source: &Source, rang
         plain.push((number, page));
     }
     Found { rects, plain, text_area }
+}
+
+/// Where the document's own content sits on `page`, kept inside the page:
+/// what a template draws by itself (a cover's background, often running past
+/// the edges to bleed) would give the editor's relayout negative margins and
+/// cut off the left of every block. `None` on a page with nothing of the
+/// document's own.
+fn own_area(page: &PageItems) -> Option<Bounds> {
+    let own = page.drawn.iter().filter(|d| d.range.is_some()).map(|d| d.bounds).reduce(Bounds::union)?;
+    let (left, right) = (own.min.x.max(Abs::zero()), own.max.x.min(page.width));
+    (right > left).then(|| Bounds { min: Point::new(left, own.min.y), max: Point::new(right, own.max.y) })
 }
 
 /// What [`editor_regions`] found, before the plain pages become SVG.
