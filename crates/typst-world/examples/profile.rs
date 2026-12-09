@@ -4,6 +4,9 @@
 //! changed pages), `regions` (block crops) and `texts` (headings) as the
 //! engine host asks for them after every compile.
 //!
+//! It reads the app's template and font store, so run it from the app's
+//! `core/` submodule, or set `MYCEL_APP` to the app checkout.
+//!
 //!     cargo run -p mycel-world --release --example profile -- [blocks] [runs]
 //!     (add `--features system-fonts` to register the system fonts like the desktop app)
 //!
@@ -18,8 +21,6 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use mycel_world::Engine;
 
-const TEMPLATE: &str = include_str!("../../../apps/web/src/default-template.typ");
-const CHECKBOXES: &str = include_str!("../../../apps/web/src/preview-checkboxes.typ");
 const WORDS: [&str; 12] =
     ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", "elit", "sed", "do", "eiusmod", "tempor"];
 
@@ -73,8 +74,20 @@ fn main() -> Result<()> {
     let mut engine = Engine::new();
     // As the app's engines do: unchanged pages aren't exported again.
     engine.set_reuse_pages(true);
-    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/web/public/fonts/store");
-    for entry in std::fs::read_dir(fonts).into_iter().flatten().flatten() {
+    // The template, checkbox rules and font store are the app's: read them from
+    // the app checkout this repository is the `core/` submodule of, or `MYCEL_APP`.
+    let app = std::env::var_os("MYCEL_APP").map_or_else(
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        std::path::PathBuf::from,
+    );
+    let read = |path: &str| {
+        let path = app.join(path);
+        std::fs::read_to_string(&path)
+            .with_context(|| format!("{} (set MYCEL_APP to the app checkout)", path.display()))
+    };
+    let template = read("apps/web/src/default-template.typ")?;
+    let checkboxes = read("apps/web/src/preview-checkboxes.typ")?;
+    for entry in std::fs::read_dir(app.join("apps/web/public/fonts/store")).into_iter().flatten().flatten() {
         if entry.path().extension().is_some_and(|e| e == "otf" || e == "ttf") {
             engine.world.add_font(std::fs::read(entry.path())?);
         }
@@ -88,7 +101,7 @@ fn main() -> Result<()> {
         engine.world.add_font_files(&system);
     }
     let (source, headings, maths) = generate(blocks);
-    let main = format!("{TEMPLATE}\n#show: mycel-default\n{CHECKBOXES}\n#include \"/doc.typ\"\n");
+    let main = format!("{template}\n#show: mycel-default\n{checkboxes}\n#include \"/doc.typ\"\n");
     engine.world.set_file("/doc.typ", source.clone().into_bytes())?;
     engine.world.set_main(&main);
 
