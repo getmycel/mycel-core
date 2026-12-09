@@ -30,7 +30,7 @@ released versions alone, because pages that import them keep using them.
 ## How Mycel loads them
 
 Nothing here is compiled into the engine. The app packs every version into its plugin catalog
-(`apps/web/plugin-catalog.ts`: one `<name>-<version>.tar.gz` each, plus `plugins/index.json`, which
+(the app's `apps/web/plugin-catalog.ts`: one `<name>-<version>.tar.gz` each, plus `plugins/index.json`, which
 lists only each plugin's newest version), and the engine fetches `@mycel/<name>:<version>` from
 there the first time a document imports it. The newest version of each plugin here is always
 installed and offered in the `#` menu. Browsers and the offline cache keep a version's files, so a

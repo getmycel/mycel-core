@@ -1,0 +1,9 @@
+version: 2
+updates:
+  - package-ecosystem: bun
+    directories:
+      - "/packages/editor"
+      - "/packages/engine"
+      - "/packages/store"
+    schedule:
+      interval: weekly

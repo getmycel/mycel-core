@@ -1,0 +1,28 @@
+# Code contributions aren't accepted yet (CONTRIBUTING.md): a pull request
+# from someone without write access is closed with a pointer there.
+#
+# `pull_request_target` runs with the base repository's token, so this job
+# must never check out or run the pull request's code. It only comments and
+# closes.
+name: outside pull requests
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  close:
+    if: >-
+      github.event.pull_request.user.type != 'Bot' &&
+      !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr close "$PR" --repo "$REPO" --comment "Thanks for this! Mycel doesn't accept code contributions yet (see [CONTRIBUTING.md](https://github.com/$REPO/blob/main/CONTRIBUTING.md)). Please open an issue that describes the change instead; it may be picked up from there."

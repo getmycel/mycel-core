@@ -1,0 +1,14 @@
+{
+  "name": "mycel-core",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:wasm": "bun run --cwd packages/engine build:wasm",
+    "fonts": "bun scripts/copy-fonts.ts",
+    "fixtures": "cargo run -q -p mycel-doc-model --example to_json -- packages/editor/test/fixtures examples/*.typ crates/doc-model/tests/fixtures/*.typ",
+    "test": "bun run --cwd packages/editor test && bun run --cwd packages/engine test && bun run --cwd packages/store test"
+  }
+}

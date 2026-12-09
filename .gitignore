@@ -1,0 +1,9 @@
+target/
+node_modules/
+*.pdf
+packages/editor/test/fixtures/tiptap-out/
+packages/engine/pkg/
+packages/engine/pkg-convert/
+packages/engine/fonts/
+.agents
+/graft/
