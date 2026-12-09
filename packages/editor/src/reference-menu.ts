@@ -62,7 +62,7 @@ function item(target: ReferenceTarget, from: number, to: number): SlashItem {
   };
 }
 
-/** The id of the menu's last item, "Add a source…" (a key can't start with `:`). */
+/** The id of the menu's first item, "Add a source…" (a key can't start with `:`). */
 export const ADD_SOURCE_ID = "ref::add-source";
 
 /** "Add a source…": take out the typed `@query` and ask the host for a new source. */
@@ -70,7 +70,7 @@ function addSourceItem(query: string, from: number, to: number, addSource: (quer
   return {
     id: ADD_SOURCE_ID,
     label: "Add a source…",
-    hint: "New · BibTeX or DOI",
+    hint: "New · BibTeX, DOI or Zotero",
     keywords: "",
     run: (editor) => {
       editor.chain().focus().deleteRange({ from, to }).run();
@@ -82,7 +82,8 @@ function addSourceItem(query: string, from: number, to: number, addSource: (quer
 /** Options of the reference menu extension. */
 export interface ReferenceMenuOptions extends TriggerMenuOptions {
   /**
-   * Offer "Add a source…" after the matches. Called with the typed query
+   * Offer "Add a source…" above the matches (the first match stays
+   * highlighted, so Enter still cites it). Called with the typed query
    * once `@query` is taken out; the host adds the source and cites it with
    * `insertReference` (or puts `@query` back when cancelled).
    */
@@ -99,13 +100,20 @@ export const ReferenceMenu = Extension.create<ReferenceMenuOptions>({
     const { editor, options } = this;
     return [
       // The editor's state isn't the new one yet while the menu updates: targets are read from the editor.
-      triggerMenuPlugin(referenceMenuKey, editor, options, queryAt, (found) => {
-        const matches = filterReferences(found.query, referenceTargets(editor))
-          .slice(0, LIMIT)
-          .map((t) => item(t, found.from, found.to));
-        const add = options.addSource;
-        return add ? [...matches, addSourceItem(found.query, found.from, found.to, add)] : matches;
-      }),
+      triggerMenuPlugin(
+        referenceMenuKey,
+        editor,
+        options,
+        queryAt,
+        (found) => {
+          const matches = filterReferences(found.query, referenceTargets(editor))
+            .slice(0, LIMIT)
+            .map((t) => item(t, found.from, found.to));
+          const add = options.addSource;
+          return add ? [addSourceItem(found.query, found.from, found.to, add), ...matches] : matches;
+        },
+        (items) => (items.length > 1 && items[0].id === ADD_SOURCE_ID ? 1 : 0),
+      ),
     ];
   },
 });

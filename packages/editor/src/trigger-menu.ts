@@ -43,13 +43,18 @@ export function textBeforeCaret(state: EditorState, max = 64): { text: string; p
   return { text, pos: $from.pos };
 }
 
-/** A plugin running a trigger menu: `find` locates the typed trigger, `items` lists what matches it. */
+/**
+ * A plugin running a trigger menu: `find` locates the typed trigger, `items`
+ * lists what matches it, and `first` picks the item highlighted when the
+ * query changes (the first one by default).
+ */
 export function triggerMenuPlugin(
   key: PluginKey<TriggerState>,
   editor: Editor,
   options: TriggerMenuOptions,
   find: (state: EditorState) => TriggerMatch | undefined,
   items: (match: TriggerMatch) => SlashItem[],
+  first: (items: readonly SlashItem[]) => number = () => 0,
 ): Plugin<TriggerState> {
   let last: SlashMenuState | undefined;
   return new Plugin<TriggerState>({
@@ -64,7 +69,7 @@ export function triggerMenuPlugin(
         if (prev.dismissed !== undefined && found.text.startsWith(prev.dismissed)) return { dismissed: prev.dismissed };
         const list = items(found);
         if (!list.length) return {};
-        const before = prev.open?.query === found.query ? prev.open.active : 0;
+        const before = prev.open?.query === found.query ? prev.open.active : first(list);
         const active = (before + (meta?.move ?? 0) + list.length) % list.length;
         return { open: { query: found.query, items: list, active, from: found.from, to: found.to } };
       },
