@@ -1,6 +1,8 @@
 #import "@preview/charged-ieee:0.1.4": ieee
 #show: ieee.with(title: [Kitchen sink], authors: ())
 
+#title[The *whole* sink]
+
 = Heading with label <intro>
 Text with *bold*, _italic_, `code`, #underline[under], #strike[strike], a #link("https://typst.app")[link], https://example.com and $x^2$ inline.\
 After a line break~with a no-break space -- and an en dash.

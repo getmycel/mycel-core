@@ -8,7 +8,7 @@ use serde_json::Value;
 use typst_syntax::ast::{self, AstNode};
 use typst_syntax::{SyntaxKind, SyntaxNode};
 
-use crate::model::{Class, Closure, FnArg, Mark, Node, Template, kind, mark};
+use crate::model::{Class, Closure, DocumentSet, FnArg, Mark, Node, Template, kind, mark};
 
 mod table;
 
@@ -162,17 +162,20 @@ fn header_template(setup: &[Setup], show: TemplateShow) -> Option<Template> {
     let Some(at) = resolve(&setup[..let_index.unwrap_or(setup.len())], &show.name) else {
         // A template the document defines: its `#let` stays in the preamble.
         defines(setup, &show.name)?;
+        let mut preamble = setup_lines(setup, None, None).0;
+        let document = lift_document(&mut preamble, &mut []);
         return Some(Template {
             package: String::new(),
             items: Vec::new(),
             module: None,
             name: show.name,
             args: show.args,
-            preamble: setup_lines(setup, None, None).0,
+            preamble,
             import_at: 0,
             closure: show.closure,
             args_end: show.end,
             class: None,
+            document,
         });
     };
     let Setup::Import { package, items, module, .. } = &setup[at] else { return None };
@@ -181,7 +184,8 @@ fn header_template(setup: &[Setup], show: TemplateShow) -> Option<Template> {
         Some(_) => show.name.split_once('.').map(|(_, rest)| rest.to_owned())?,
         None => show.name,
     };
-    let (preamble, import_at, class_at) = setup_lines(setup, Some(at), let_index);
+    let (mut preamble, mut import_at, mut class_at) = setup_lines(setup, Some(at), let_index);
+    let document = lift_document(&mut preamble, &mut [&mut import_at, &mut class_at]);
     Some(Template {
         package: package.clone(),
         items: items.clone(),
@@ -193,7 +197,34 @@ fn header_template(setup: &[Setup], show: TemplateShow) -> Option<Template> {
         closure: show.closure,
         args_end: show.end,
         class: show.class.map(|(_, class)| Class { at: class_at, ..class }),
+        document,
     })
+}
+
+/// Takes the first plain `#set document(..)` out of `preamble` (no
+/// condition, nothing else on its line), moving the `places` after it (how
+/// many statements come before the import, a class's `#let`) up by one.
+fn lift_document(preamble: &mut Vec<String>, places: &mut [&mut usize]) -> Option<DocumentSet> {
+    let (index, args, args_end) = preamble.iter().enumerate().find_map(|(index, line)| {
+        let code = typst_syntax::parse_code(line.strip_prefix("#")?);
+        let mut nodes = code.children().filter(|node| !is_trivia(node));
+        let (Some(rule), None) = (nodes.next().and_then(SyntaxNode::cast::<ast::SetRule>), nodes.next()) else {
+            return None;
+        };
+        let target = matches!(rule.target(), ast::Expr::Ident(ident) if ident.get() == "document");
+        if !target || rule.condition().is_some() {
+            return None;
+        }
+        let CallArgs { list, end, trailing } = fn_args(rule.args())?;
+        trailing.is_empty().then_some((index, list, end))
+    })?;
+    let line = preamble.remove(index);
+    for place in places.iter_mut() {
+        if **place > index {
+            **place -= 1;
+        }
+    }
+    Some(DocumentSet { args, args_end, at: index, multiline: line.contains('\n') })
 }
 
 /// The setup as preamble lines, leaving out the template's import (`at`) and
@@ -887,6 +918,10 @@ fn code_expr_block(expr: &SyntaxNode, source: &str) -> Node {
             if src(body.to_untyped()).contains('\n') { quote } else { quote.attr("inline", true) }
         }
         ("heading", _, [body]) => function_heading(&args, *body).unwrap_or_else(|| body_call(&name, &args, *body)),
+        // Typst 0.15's `#title()` (the document's title) and `#title[..]`
+        // with a one-line body of its own. Anything else stays a call.
+        ("title", [], []) => Node::new(kind::TITLE),
+        ("title", [], [body]) => function_title(*body).unwrap_or_else(|| body_call(&name, &args, *body)),
         ("image", _, []) => image(&args).unwrap_or_else(|| raw_block(source)),
         (_, _, []) => function_block(&name, &args, None),
         (_, _, [body]) => body_call(&name, &args, *body),
@@ -916,6 +951,17 @@ fn function_heading(args: &[FnArg], body: ast::ContentBlock<'_>) -> Option<Node>
     let children: Vec<&SyntaxNode> = body.body().to_untyped().children().collect();
     let content = inline(&trim_spaces(&children), &[]);
     Some(Node::new(kind::HEADING).attr("level", level).attr("args", fn_args_value(args)).with(content))
+}
+
+/// `#title[A paper]` as a title block: a body on one line with some
+/// content (`#title[]` would read back as `#title()`).
+fn function_title(body: ast::ContentBlock<'_>) -> Option<Node> {
+    if src(body.to_untyped()).contains('\n') {
+        return None;
+    }
+    let children: Vec<&SyntaxNode> = body.body().to_untyped().children().collect();
+    let content = inline(&trim_spaces(&children), &[]);
+    (!content.is_empty()).then(|| Node::new(kind::TITLE).with(content))
 }
 
 /// Arguments as an attribute value.

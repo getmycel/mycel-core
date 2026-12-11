@@ -13,6 +13,10 @@ pub mod kind {
     pub const TEXT: &str = "text";
     /// A heading; attribute `level` (1–6).
     pub const HEADING: &str = "heading";
+    /// The document's title as Typst 0.15 prints it: `#title[..]` with its
+    /// inline content, or `#title()` (the title `set document(title: ..)`
+    /// gives) while it has none.
+    pub const TITLE: &str = "title";
     /// A bulleted list of `listItem`s.
     pub const BULLET_LIST: &str = "bulletList";
     /// A numbered list of `listItem`s; attribute `start`.
@@ -168,6 +172,26 @@ pub struct Template {
     /// call's arguments then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<Class>,
+    /// The setup's `#set document(title: [..], author: ..)`: the document's
+    /// metadata, which Typst's `title()` and templates read (Typst 0.15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<DocumentSet>,
+}
+
+/// A template header's `#set document(..)`, lifted out of its `preamble`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentSet {
+    /// Its arguments (`title`, `author`, `keywords`, `date`, ..).
+    pub args: Vec<FnArg>,
+    /// Comment lines after the last argument, before the closing `)`.
+    #[serde(default, rename = "argsEnd", skip_serializing_if = "Vec::is_empty")]
+    pub args_end: Vec<String>,
+    /// How many `preamble` statements come before it. When the template's
+    /// import or a class's `#let` is at the same place, it follows them.
+    pub at: usize,
+    /// Written one argument per line, as it was read.
+    #[serde(default)]
+    pub multiline: bool,
 }
 
 /// The `#let (doc, cover, ..) = documentclass(..)` and `#show: doc` of a

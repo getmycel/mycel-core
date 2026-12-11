@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Closure, FnArg, Mark, Node, Template, kind, mark};
+use crate::model::{Closure, DocumentSet, FnArg, Mark, Node, Template, kind, mark};
 
 /// The result of [`to_typst`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -155,6 +155,29 @@ impl Writer {
         self.newline();
     }
 
+    /// Preamble statements `range`, with the header's `#set document(..)`
+    /// before the one at its place (then `None`).
+    fn preamble_part(&mut self, t: &Template, range: std::ops::Range<usize>, document: &mut Option<&DocumentSet>) {
+        for index in range {
+            if let Some(set) = document.filter(|set| set.at == index) {
+                *document = None;
+                self.document_set(set);
+            }
+            self.preamble_line(&t.preamble[index]);
+        }
+    }
+
+    /// `#set document(..)`: on one line, or one argument per line as read.
+    fn document_set(&mut self, set: &DocumentSet) {
+        if set.multiline || !set.args_end.is_empty() || set.args.iter().any(|arg| !arg.comments.is_empty() || arg.note.is_some()) {
+            self.code("#set document(");
+            self.header_args(set.args.iter(), &set.args_end);
+        } else {
+            self.code(&format!("#set document({})", format_args(&set.args)));
+        }
+        self.newline();
+    }
+
     /// `#show: doc => conf(.., doc, ..)`: the body goes back where it was
     /// among the arguments, one argument per line as with `.with(..)`.
     fn closure_show(&mut self, function: &str, t: &Template, closure: &Closure) {
@@ -222,17 +245,20 @@ impl Writer {
             }
         };
         let import_at = t.import_at.min(t.preamble.len());
-        for line in &t.preamble[..import_at] {
-            self.preamble_line(line);
-        }
+        let mut document = t.document.as_ref();
+        self.preamble_part(t, 0..import_at, &mut document);
         // A template the document defines has no import.
         if !t.package.is_empty() {
             self.code(&import);
             self.newline();
         }
         let class_at = t.class.as_ref().map_or(t.preamble.len(), |class| class.at.clamp(import_at, t.preamble.len()));
-        for line in &t.preamble[import_at..class_at] {
-            self.preamble_line(line);
+        self.preamble_part(t, import_at..class_at, &mut document);
+        // Last in the setup: right before the show rule (a class's `#let` first).
+        if t.class.is_none()
+            && let Some(set) = document.take()
+        {
+            self.document_set(set);
         }
         if let Some(class) = &t.class {
             self.verbatim(&format!("#let {} = {function}(", class.pattern));
@@ -242,8 +268,9 @@ impl Writer {
                 self.header_args(t.args.iter(), &t.args_end);
             }
             self.newline();
-            for line in &t.preamble[class_at..] {
-                self.preamble_line(line);
+            self.preamble_part(t, class_at..t.preamble.len(), &mut document);
+            if let Some(set) = document.take() {
+                self.document_set(set);
             }
             self.verbatim(&format!("#show: {}", class.show));
         } else if let Some(closure) = &t.closure {
@@ -308,6 +335,14 @@ impl Writer {
                     self.inline(&node.content);
                     self.code("]");
                 }
+            }
+            // Without text of its own, the title `set document` gives.
+            kind::TITLE if node.content.is_empty() => self.code("#title()"),
+            kind::TITLE => {
+                self.code("#title[");
+                self.line_start = true;
+                self.inline(&node.content);
+                self.code("]");
             }
             kind::BULLET_LIST => self.list(node, ListStyle::Bullet, path)?,
             kind::ORDERED_LIST => {

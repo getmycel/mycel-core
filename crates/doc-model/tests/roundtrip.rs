@@ -114,6 +114,7 @@ fn serializer_should_emit_template_header() {
         closure: None,
         args_end: Vec::new(),
         class: None,
+        document: None,
     };
     d.attrs.insert("template".into(), serde_json::to_value(&template).unwrap());
     assert_eq!(
@@ -919,6 +920,35 @@ fn importer_should_read_a_heading_call_as_a_heading() {
 }
 
 #[test]
+fn importer_should_read_title_calls_as_title_blocks() {
+    let source = "#set document(title: [A paper])\n\n#title()\n\nText\n\n#title[Its *own* title] <top>\n";
+    let d = from_typst(source);
+    let (bare, own) = (&d.content[1], &d.content[3]);
+    assert_eq!((bare.kind.as_str(), bare.content.len()), (kind::TITLE, 0));
+    assert_eq!((own.kind.as_str(), own.str_attr("label")), (kind::TITLE, Some("<top>")));
+    assert_eq!(typ(&d), source);
+    assert_typst_round_trip(source);
+}
+
+#[test]
+fn title_calls_the_editor_cannot_hold_should_stay_calls() {
+    for source in ["#title[]\n", "#title[\n  Two\n\n  paragraphs\n]\n", "#title(auto)\n", "#title([A], [B])\n"] {
+        let d = from_typst(source);
+        assert_ne!(d.content[0].kind.as_str(), kind::TITLE, "{source}");
+        assert_eq!(typ(&d), source);
+    }
+}
+
+#[test]
+fn a_title_block_should_write_its_text_or_the_documents_title() {
+    let mut d = from_typst("#title()\n");
+    d.content[0].content.push(Node::text("Mine", Vec::new()));
+    assert_eq!(typ(&d), "#title[Mine]\n");
+    d.content[0].content.clear();
+    assert_eq!(typ(&d), "#title()\n");
+}
+
+#[test]
 fn heading_calls_should_write_a_changed_level() {
     let mut d = from_typst("#heading(numbering: none)[Abstract]\n");
     d.content[0].attrs.insert("level".into(), 3.into());
@@ -957,4 +987,31 @@ fn a_quote_with_empty_arguments_should_be_mycels_block_quote() {
     // A bare `#quote[..]` on its own line stays a call, as it was.
     let source = "#quote[\n  Q\n]\n";
     assert_eq!(from_typst(source).content[0].kind.as_str(), kind::FUNCTION_BLOCK);
+}
+
+#[test]
+fn importer_should_lift_the_headers_document_metadata() {
+    // Typst's tutorial (§2.4.5): the title is metadata the template reads.
+    let source = "#import \"conf.typ\": conf\n#set document(title: [Glacier Flow], author: \"T. Tungsten\")\n#show: conf.with(\n  abstract: [Hi],\n)\n\nBody\n";
+    let d = from_typst(source);
+    let template = template_of(&d).expect("a header");
+    let document = template.document.as_ref().expect("the metadata");
+    let args: Vec<(Option<&str>, &str)> = document.args.iter().map(|a| (a.name.as_deref(), a.value.as_str())).collect();
+    assert_eq!(args, [(Some("title"), "[Glacier Flow]"), (Some("author"), "\"T. Tungsten\"")]);
+    assert_eq!(template.preamble, Vec::<String>::new());
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn document_metadata_should_go_back_to_its_place_in_the_setup() {
+    let source = "#set document(\n  title: [T],\n  keywords: (\"a\", \"b\"),\n)\n#set text(lang: \"en\")\n#import \"@preview/charged-ieee:0.1.4\": ieee\n#show: ieee.with(\n  title: [T],\n)\n\nBody\n";
+    let d = from_typst(source);
+    let template = template_of(&d).expect("a header");
+    assert_eq!((template.document.as_ref().map(|s| (s.at, s.multiline)), template.import_at), (Some((0, true)), 1));
+    assert_eq!(typ(&d), source);
+    // One with a comment on its line, or a condition, stays a setup line.
+    let kept = "#import \"conf.typ\": conf\n#set document(title: [T]) // the title\n#show: conf\n\nBody\n";
+    let d = from_typst(kept);
+    assert!(template_of(&d).expect("a header").document.is_none());
+    assert_eq!(typ(&d), kept);
 }
