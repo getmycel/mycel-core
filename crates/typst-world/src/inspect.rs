@@ -215,6 +215,70 @@ fn definition_start(node: &LinkedNode) -> usize {
 }
 
 /// Whether `spec` is a project `.typ` file path (not a package, not a URL).
+/// The functions that Typst markup `code` defines with `#let name(..) = ..`,
+/// read from the syntax alone: the signature of a template a document
+/// defines in its own preamble (`#let conf(title: none, doc) = ..`), which
+/// no package can be asked for. Defaults are their source text, `docs` the
+/// `///` lines right above the definition. Later definitions of a name win.
+pub fn defined_functions(code: &str) -> Vec<FunctionInfo> {
+    let root = typst::syntax::parse(code);
+    let mut found: Vec<FunctionInfo> = Vec::new();
+    let mut docs: Vec<String> = Vec::new();
+    for node in root.children() {
+        match node.kind() {
+            SyntaxKind::LineComment => match node.leaf_text().strip_prefix("///") {
+                Some(line) => docs.push(line.strip_prefix(' ').unwrap_or(line).to_owned()),
+                None => docs.clear(),
+            },
+            SyntaxKind::Space if node.leaf_text().matches('\n').count() < 2 => {}
+            SyntaxKind::Hash => {}
+            SyntaxKind::LetBinding => {
+                if let Some(info) = node.cast::<ast::LetBinding>().and_then(|binding| let_function(binding, &docs)) {
+                    found.retain(|f| f.name != info.name);
+                    found.push(info);
+                }
+                docs.clear();
+            }
+            _ => docs.clear(),
+        }
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
+/// `let name(..) = ..` as a [`FunctionInfo`].
+fn let_function(binding: ast::LetBinding<'_>, docs: &[String]) -> Option<FunctionInfo> {
+    let ast::LetBindingKind::Closure(name) = binding.kind() else { return None };
+    let Some(ast::Expr::Closure(closure)) = binding.init() else { return None };
+    let params = closure
+        .params()
+        .children()
+        .map(|param| match param {
+            ast::Param::Pos(ast::Pattern::Normal(ast::Expr::Ident(ident))) => {
+                ParamDoc { name: Some(ident.get().to_string()), kind: ParamKind::Positional, default: None }
+            }
+            ast::Param::Pos(_) => ParamDoc { name: None, kind: ParamKind::Positional, default: None },
+            ast::Param::Named(named) => ParamDoc {
+                name: Some(named.name().get().to_string()),
+                kind: ParamKind::Named,
+                default: Some(named.expr().to_untyped().full_text().trim().to_owned()),
+            },
+            ast::Param::Spread(spread) => ParamDoc {
+                name: spread.sink_ident().map(|ident| ident.get().to_string()),
+                kind: ParamKind::Variadic,
+                default: None,
+            },
+        })
+        .collect();
+    let docs = docs.join("\n");
+    Some(FunctionInfo {
+        name: name.get().to_string(),
+        docs: Some(docs.trim().to_owned()).filter(|d| !d.is_empty()),
+        params,
+        reexported: false,
+    })
+}
+
 fn is_project_typ(spec: &str) -> bool {
     let is_typ = std::path::Path::new(spec).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("typ"));
     !spec.starts_with('@') && !spec.contains("://") && !spec.contains("..") && is_typ
