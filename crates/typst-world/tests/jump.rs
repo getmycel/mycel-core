@@ -102,6 +102,28 @@ fn jump_from_cursor_should_use_shown_sources_when_later_compile_fails() {
 }
 
 #[test]
+fn jump_from_cursor_should_skip_outline_entry_when_heading_is_on_its_page() {
+    let doc = "#set page(height: auto)\n#outline()\n= Intro\nBody";
+    let engine = engine_with_doc(doc);
+
+    let points = engine.jump_from_cursor("/doc.typ", doc.find("Intro").expect("heading") + 2);
+
+    // The outline's title and its entry come first; the heading is below them.
+    assert_eq!(points.len(), 1);
+    assert!(points[0].y > 30.0, "{points:?}");
+}
+
+#[test]
+fn jump_from_cursor_should_skip_outline_entry_when_heading_is_on_a_later_page() {
+    let doc = "#outline()\n#pagebreak()\n= Intro\nBody";
+    let engine = engine_with_doc(doc);
+
+    let points = engine.jump_from_cursor("/doc.typ", doc.find("Intro").expect("heading") + 2);
+
+    assert_eq!(points.iter().map(|p| p.page).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
 fn jump_from_cursor_should_return_nothing_when_file_is_unknown() {
     let engine = engine_with_doc("Hello");
 

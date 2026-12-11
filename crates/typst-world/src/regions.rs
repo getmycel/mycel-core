@@ -284,6 +284,65 @@ fn collect(
     }
 }
 
+/// Where the text from `span` is drawn: the start of its first glyph on each
+/// page that has one, as page index and page-space point. A glyph inside an
+/// outline entry repeats a heading's or a caption's text with its original
+/// span, so the entries' copies are used only when the text is drawn nowhere
+/// else. (`typst_ide::jump_from_cursor` takes the first glyph of each page,
+/// so a heading on the page of its table of contents led to its entry.)
+pub(crate) fn span_points(pages: &[typst_layout::Page], span: Span) -> Vec<(usize, Point)> {
+    let mut own = Vec::new();
+    let mut copies = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let mut found = SpanFound::default();
+        find_glyph(&page.frame, Transform::identity(), span, &mut Vec::new(), &mut found);
+        own.extend(found.own.map(|point| (index, point)));
+        copies.extend(found.copy.map(|point| (index, point)));
+    }
+    if own.is_empty() { copies } else { own }
+}
+
+/// The first glyph of a span on a page, outside and inside outline entries.
+#[derive(Default)]
+struct SpanFound {
+    own: Option<Point>,
+    copy: Option<Point>,
+}
+
+/// Walks `frame` (drawn at `ts`) for [`span_points`]; `entries` holds the
+/// outline entries open at this point, as in [`collect`]. Stops once a glyph
+/// outside any entry is found.
+fn find_glyph(frame: &Frame, ts: Transform, span: Span, entries: &mut Vec<Location>, found: &mut SpanFound) {
+    for (pos, item) in frame.items() {
+        if found.own.is_some() {
+            return;
+        }
+        let at = ts.pre_concat(Transform::translate(pos.x, pos.y));
+        match item {
+            FrameItem::Group(group) => find_glyph(&group.frame, at.pre_concat(group.transform), span, entries, found),
+            FrameItem::Tag(Tag::Start(elem, _)) => {
+                if let Some(location) = elem.location().filter(|_| elem.is::<OutlineEntry>()) {
+                    entries.push(location);
+                }
+            }
+            FrameItem::Tag(Tag::End(location, ..)) => entries.retain(|open| open != location),
+            FrameItem::Text(text) => {
+                let mut x = Abs::zero();
+                for glyph in &text.glyphs {
+                    if glyph.span.0 == span {
+                        let point = Point::new(x, Abs::zero()).transform(at);
+                        let slot = if entries.is_empty() { &mut found.own } else { &mut found.copy };
+                        slot.get_or_insert(point);
+                        break;
+                    }
+                    x += glyph.x_advance.at(text.size);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The drawn items of one page and the area they cover (the text column, roughly).
 struct PageItems {
     drawn: Vec<Drawn>,
