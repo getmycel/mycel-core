@@ -15,7 +15,7 @@
 //!
 //! The engine has none built in: a plugin is fetched like any package
 //! (Mycel's own, `@mycel/<name>`, from the app's plugin catalog; see the
-//! repository's `plugins/`). Only `@mycel/sdk`, the API plugins call, is
+//! getmycel/mycel-plugins). Only `@mycel/sdk`, the API plugins call, is
 //! built in.
 
 use serde::{Deserialize, Serialize};
@@ -224,7 +224,7 @@ args = [{ name = "id", positional = true }, { name = "dark", type = "bool" }]
 
     #[test]
     fn github_card_should_be_a_valid_plugin() {
-        let toml = include_str!("../../../plugins/github-card/0.2.0/typst.toml");
+        let toml = include_str!("../../../examples/plugins/github-card/0.2.0/typst.toml");
         let manifest = parse_manifest("@mycel/github-card:0.2.0", toml).unwrap();
         assert_eq!(manifest.permissions.http, ["api.github.com"]);
         assert_eq!(manifest.commands[0].call, "repo-card");

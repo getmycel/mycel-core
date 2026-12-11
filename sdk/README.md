@@ -20,7 +20,7 @@ doesn't compile with the plain `typst` CLI.
 | `current-user()` | The viewer (id, name, …). |
 | `when-ready(res, f, loading:, error:)` | `f(res)` once `res` is `"ok"`, a placeholder before, the error after. |
 
-Fetching is allowed only from hosts a plugin declares (see [`../plugins`](../plugins)) or the user
+Fetching is allowed only from hosts a plugin declares (see [mycel-plugins](https://github.com/getmycel/mycel-plugins)) or the user
 approved. Typst itself never touches the network: the engine serves `/r/…` and `/ctx/…` files.
 
 Licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
