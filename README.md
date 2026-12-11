@@ -22,7 +22,7 @@ submodule.
 | `packages/engine` | `@mycel/engine` | Typed TS API over the engine, host loop (`compileSettled`) |
 | `packages/store` | `@mycel/store` | Workspace and asset storage interfaces |
 | `sdk/` | `@mycel/sdk:0.1.0` | Typst source of the SDK, built into the engine |
-| `plugins/` | | Built-in Mycel plugins (Typst packages with `[tool.mycel]`) |
+| `examples/plugins/` | | Test copies of plugin versions; the plugins are in [mycel-plugins](https://github.com/getmycel/mycel-plugins) |
 | `examples/` | | Sample documents and import fixtures |
 
 ## Building

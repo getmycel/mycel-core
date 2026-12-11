@@ -196,8 +196,8 @@ const GITHUB_CARD: &str = "@mycel/github-card:0.2.0";
 
 fn add_github_card(engine: &mut Engine) {
     for (path, text) in [
-        ("/typst.toml", include_str!("../../../plugins/github-card/0.2.0/typst.toml")),
-        ("/lib.typ", include_str!("../../../plugins/github-card/0.2.0/lib.typ")),
+        ("/typst.toml", include_str!("../../../examples/plugins/github-card/0.2.0/typst.toml")),
+        ("/lib.typ", include_str!("../../../examples/plugins/github-card/0.2.0/lib.typ")),
     ] {
         engine.world.add_package_file(GITHUB_CARD, path, text.as_bytes().to_vec()).expect("valid package file");
     }
@@ -317,8 +317,8 @@ const CALLOUTS: &str = "@mycel/callouts:0.1.0";
 fn callouts_should_render_every_kind_without_requests() {
     let mut engine = Engine::new();
     for (path, text) in [
-        ("/typst.toml", include_str!("../../../plugins/callouts/0.1.0/typst.toml")),
-        ("/lib.typ", include_str!("../../../plugins/callouts/0.1.0/lib.typ")),
+        ("/typst.toml", include_str!("../../../examples/plugins/callouts/0.1.0/typst.toml")),
+        ("/lib.typ", include_str!("../../../examples/plugins/callouts/0.1.0/lib.typ")),
     ] {
         engine.world.add_package_file(CALLOUTS, path, text.as_bytes().to_vec()).expect("valid package file");
     }
