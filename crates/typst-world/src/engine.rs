@@ -418,7 +418,10 @@ impl Engine {
     ///
     /// Only text maps to the document, so when the cursor isn't in text the
     /// nearest text after it is used (or before it, failing that). Returns
-    /// every place the text appears, usually one; empty when nothing was
+    /// where the text appears, at most once a page and usually once. A copy
+    /// in an outline entry (a heading in the table of contents) counts only
+    /// when the text shows nowhere else, so a preview following a heading
+    /// goes to the heading and not to its entry. Empty when nothing was
     /// compiled yet, the file isn't part of that compile or nothing near the
     /// cursor shows up in the document.
     pub fn jump_from_cursor(&self, path: &str, offset: usize) -> Vec<PagePoint> {
@@ -440,19 +443,11 @@ impl Engine {
             .take(CURSOR_SEARCH_LEAVES)
             .chain(before.take(CURSOR_SEARCH_LEAVES))
             .filter(is_text)
-            .map(|leaf| {
-                // Inside the leaf, so `jump_from_cursor` finds this one.
-                let cursor = if leaf.range().contains(&offset) { offset } else { leaf.offset() + 1 };
-                typst_ide::jump_from_cursor(document, source, cursor)
-            })
-            .find(|positions| !positions.is_empty())
+            .map(|leaf| crate::regions::span_points(document.pages(), leaf.span()))
+            .find(|points| !points.is_empty())
             .unwrap_or_default()
             .into_iter()
-            .map(|position| PagePoint {
-                page: position.page.get() - 1,
-                x: position.point.x.to_pt(),
-                y: position.point.y.to_pt(),
-            })
+            .map(|(page, point)| PagePoint { page, x: point.x.to_pt(), y: point.y.to_pt() })
             .collect()
     }
 
