@@ -123,7 +123,9 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
                 } else if expr.cast::<ast::LetBinding>().is_some() || expr.cast::<ast::SetRule>().is_some() {
                     Setup::Text(text)
                 } else if let Some(show) = expr.cast::<ast::ShowRule>() {
-                    if let Some(candidate) = template_show(show).filter(|show| resolve(&setup, &show.name).is_some()) {
+                    if let Some(candidate) = template_show(show)
+                        .filter(|show| resolve(&setup, &show.name).is_some() || defines(&setup, &show.name).is_some())
+                    {
                         let has_args = !candidate.args.is_empty();
                         found = Some((setup.len(), candidate, i + 2 + semi));
                         if has_args {
@@ -157,30 +159,29 @@ fn detect_template(nodes: &[&SyntaxNode]) -> Option<TemplateHeader> {
 fn header_template(setup: &[Setup], show: TemplateShow) -> Option<Template> {
     // A class's function is resolved before its `#let`.
     let let_index = show.class.as_ref().map(|(index, _)| *index);
-    let at = resolve(&setup[..let_index.unwrap_or(setup.len())], &show.name)?;
+    let Some(at) = resolve(&setup[..let_index.unwrap_or(setup.len())], &show.name) else {
+        // A template the document defines: its `#let` stays in the preamble.
+        defines(setup, &show.name)?;
+        return Some(Template {
+            package: String::new(),
+            items: Vec::new(),
+            module: None,
+            name: show.name,
+            args: show.args,
+            preamble: setup_lines(setup, None, None).0,
+            import_at: 0,
+            closure: show.closure,
+            args_end: show.end,
+            class: None,
+        });
+    };
     let Setup::Import { package, items, module, .. } = &setup[at] else { return None };
     // Through a module, the template is its path inside it (`t.ieee` → `ieee`).
     let name = match module {
         Some(_) => show.name.split_once('.').map(|(_, rest)| rest.to_owned())?,
         None => show.name,
     };
-    let mut preamble = Vec::new();
-    let mut import_at = 0;
-    let mut class_at = 0;
-    for (index, statement) in setup.iter().enumerate() {
-        if index == at {
-            import_at = preamble.len();
-            continue;
-        }
-        if Some(index) == let_index {
-            class_at = preamble.len();
-            continue;
-        }
-        preamble.push(match statement {
-            Setup::Blank => String::new(),
-            Setup::Text(text) | Setup::Import { text, .. } => text.clone(),
-        });
-    }
+    let (preamble, import_at, class_at) = setup_lines(setup, Some(at), let_index);
     Some(Template {
         package: package.clone(),
         items: items.clone(),
@@ -193,6 +194,47 @@ fn header_template(setup: &[Setup], show: TemplateShow) -> Option<Template> {
         args_end: show.end,
         class: show.class.map(|(_, class)| Class { at: class_at, ..class }),
     })
+}
+
+/// The setup as preamble lines, leaving out the template's import (`at`) and
+/// a class's `#let` (`class`), with how many lines come before each.
+fn setup_lines(setup: &[Setup], at: Option<usize>, class: Option<usize>) -> (Vec<String>, usize, usize) {
+    let mut preamble = Vec::new();
+    let mut import_at = 0;
+    let mut class_at = 0;
+    for (index, statement) in setup.iter().enumerate() {
+        if Some(index) == at {
+            import_at = preamble.len();
+            continue;
+        }
+        if Some(index) == class {
+            class_at = preamble.len();
+            continue;
+        }
+        preamble.push(match statement {
+            Setup::Blank => String::new(),
+            Setup::Text(text) | Setup::Import { text, .. } => text.clone(),
+        });
+    }
+    (preamble, import_at, class_at)
+}
+
+/// Which setup statement defines `name` as a function (`#let conf(..) = ..`),
+/// the template of a document that brings its own, as in Typst's tutorial.
+/// The last binding counts: one that rebinds the name to a value doesn't.
+fn defines(setup: &[Setup], name: &str) -> Option<usize> {
+    if name.contains('.') {
+        return None;
+    }
+    setup.iter().enumerate().rev().find_map(|(index, statement)| {
+        let Setup::Text(text) = statement else { return None };
+        let code = typst_syntax::parse_code(text.trim_start_matches('#'));
+        let binding = code
+            .children()
+            .filter_map(SyntaxNode::cast::<ast::LetBinding>)
+            .find(|binding| binding.kind().bindings().iter().any(|ident| ident.get() == name))?;
+        Some(matches!(binding.kind(), ast::LetBindingKind::Closure(_)).then_some(index))
+    })?
 }
 
 /// A `#show: name`, `#show: name.with(..)` or `#show: doc => name(.., doc)`
@@ -816,7 +858,8 @@ fn code_expr_block(expr: &SyntaxNode, source: &str) -> Node {
     }
     let Some(call) = expr.cast::<ast::FuncCall>() else { return raw_block(source) };
     let callee = call.callee();
-    let is_name = matches!(callee, ast::Expr::Ident(_) | ast::Expr::FieldAccess(_));
+    // `f` or `pkg.f`, not a method on a value (`counter(heading).update(0)`).
+    let is_name = ident_path(callee).is_some();
     let Some((args, trailing)) = fn_args(call.args()).filter(|_| is_name).map(CallArgs::plain) else {
         return raw_block(source);
     };
@@ -829,21 +872,55 @@ fn code_expr_block(expr: &SyntaxNode, source: &str) -> Node {
 
     match (name.as_str(), args.as_slice(), trailing.as_slice()) {
         ("line", [FnArg { name: Some(n), value, .. }], []) if n == "length" && value == "100%" => {
-            Node::new(kind::HORIZONTAL_RULE)
+            Node::new(kind::HORIZONTAL_RULE).attr("form", "line")
         }
+        ("divider", [], []) => Node::new(kind::HORIZONTAL_RULE),
         ("quote", [FnArg { name: Some(n), value, .. }], [body]) if n == "block" && value == "true" => {
             Node::new(kind::BLOCKQUOTE).with(body_blocks(*body))
         }
+        // `#quote(attribution: [..])[..]`, block or not (`#set quote(block: true)`
+        // above it makes it one): its arguments go back as they were.
+        // (A bare `#quote[..]` stays a call: a quote without arguments is
+        // written as Mycel's `#quote(block: true)[..]`.)
+        ("quote", [_, ..], [body]) => {
+            let quote = Node::new(kind::BLOCKQUOTE).attr("args", fn_args_value(&args)).with(body_blocks(*body));
+            if src(body.to_untyped()).contains('\n') { quote } else { quote.attr("inline", true) }
+        }
+        ("heading", _, [body]) => function_heading(&args, *body).unwrap_or_else(|| body_call(&name, &args, *body)),
         ("image", _, []) => image(&args).unwrap_or_else(|| raw_block(source)),
         (_, _, []) => function_block(&name, &args, None),
-        (_, _, [body]) => {
-            let block = function_block(&name, &args, Some(body_blocks(*body)));
-            // `#align(right)[text]` on one line: keep the body inline, since
-            // the whitespace a multi-line body adds can change the result.
-            if src(body.to_untyped()).contains('\n') { block } else { block.attr("inline", true) }
-        }
+        (_, _, [body]) => body_call(&name, &args, *body),
         _ => raw_block(source),
     }
+}
+
+/// A function block with a body.
+fn body_call(name: &str, args: &[FnArg], body: ast::ContentBlock<'_>) -> Node {
+    let block = function_block(name, args, Some(body_blocks(body)));
+    // `#align(right)[text]` on one line: keep the body inline, since
+    // the whitespace a multi-line body adds can change the result.
+    if src(body.to_untyped()).contains('\n') { block } else { block.attr("inline", true) }
+}
+
+/// `#heading(numbering: none)[Abstract]` as a heading, its other arguments
+/// in `args` (`level:` among them, if given). Only a one-line body and a
+/// literal level: anything else stays a function block.
+fn function_heading(args: &[FnArg], body: ast::ContentBlock<'_>) -> Option<Node> {
+    if src(body.to_untyped()).contains('\n') || args.iter().any(|arg| arg.name.is_none()) {
+        return None;
+    }
+    let level = match args.iter().find(|arg| arg.name.as_deref() == Some("level")) {
+        Some(arg) => arg.value.trim().parse::<u64>().ok().filter(|level| (1..=6).contains(level))?,
+        None => 1,
+    };
+    let children: Vec<&SyntaxNode> = body.body().to_untyped().children().collect();
+    let content = inline(&trim_spaces(&children), &[]);
+    Some(Node::new(kind::HEADING).attr("level", level).attr("args", fn_args_value(args)).with(content))
+}
+
+/// Arguments as an attribute value.
+fn fn_args_value(args: &[FnArg]) -> Value {
+    serde_json::to_value(args).unwrap_or(Value::Null)
 }
 
 fn body_blocks(body: ast::ContentBlock<'_>) -> Vec<Node> {
@@ -1007,6 +1084,16 @@ fn inline_call(expr: &SyntaxNode, marks: &[Mark], out: &mut Vec<Node>) -> bool {
             Some(href) => Mark::link(href),
             None => return false,
         },
+        // `#link("https://..")` shows its URL. Not `mailto:` or `tel:`,
+        // whose prefix Typst leaves out of the text.
+        ("link", [FnArg { name: None, value, .. }], []) => {
+            let Some(href) = parse_str(value).filter(|h| h.starts_with("http://") || h.starts_with("https://"))
+            else {
+                return false;
+            };
+            push_text(out, &href, &with_mark(marks, Mark::link(href.clone())));
+            return true;
+        }
         ("raw", [FnArg { name: None, value, .. }], []) => {
             let Some(text) = parse_str(value) else { return false };
             push_text(out, &text, &with_mark(marks, Mark::new(mark::CODE)));

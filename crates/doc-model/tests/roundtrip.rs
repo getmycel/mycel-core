@@ -495,8 +495,11 @@ fn importer_should_prefer_the_show_rule_with_arguments() {
 
 #[test]
 fn importer_should_not_take_a_let_bound_or_builtin_show_for_a_template() {
+    // A `#let` shadows the import: the template is the document's own.
     let shadowed = "#import \"@preview/x:0.1.0\": *\n#let conf(body) = body\n#show: conf.with()\n\nBody\n";
-    assert!(template_of(&mycel_doc_model::from_typst(shadowed)).is_none());
+    let own = template_of(&mycel_doc_model::from_typst(shadowed)).expect("the document's own template");
+    assert_eq!((own.package.as_str(), own.preamble.len()), ("", 2));
+    assert_eq!(typ(&mycel_doc_model::from_typst(shadowed)), "#import \"@preview/x:0.1.0\": *\n#let conf(body) = body\n#show: conf\n\nBody\n");
     let builtin = "#import \"@preview/cetz:0.4.2\": *\n#show: columns.with(2)\n\nBody\n";
     assert!(template_of(&mycel_doc_model::from_typst(builtin)).is_none());
 }
@@ -854,4 +857,104 @@ fn table_cell_ending_in_a_line_break_should_round_trip() {
     let d = doc(vec![table]);
     render(&typ(&d));
     assert_blocks_round_trip(&d);
+}
+
+// ---- patterns from Typst's manual (0.15) ------------------------------------
+
+#[test]
+fn importer_should_read_a_template_the_document_defines() {
+    let source = "#let conf(title: none, doc) = {\n  set text(size: 12pt)\n  doc\n}\n#show: conf.with(\n  title: [Paper],\n)\n\n= Intro\n";
+    let d = from_typst(source);
+    let template = template_of(&d).expect("a template header");
+    assert_eq!((template.package.as_str(), template.name.as_str()), ("", "conf"));
+    assert_eq!(template.preamble.len(), 1);
+    assert_eq!(d.content[0].kind.as_str(), kind::HEADING);
+    assert_eq!(typ(&d), source);
+    assert_typst_round_trip(source);
+}
+
+#[test]
+fn importer_should_read_a_closure_over_a_template_the_document_defines() {
+    let source = "#let conf(title, doc) = {\n  set par(justify: true)\n  doc\n}\n#show: doc => conf(\n  [Paper title],\n  doc,\n)\n\nBody\n";
+    let d = from_typst(source);
+    assert_eq!(template_of(&d).map(|t| t.name), Some("conf".to_owned()));
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn importer_should_not_take_a_value_binding_for_a_template() {
+    let source = "#let conf = text.with(red)\n#show: conf\n\nBody\n";
+    assert!(template_of(&from_typst(source)).is_none());
+}
+
+#[test]
+fn importer_should_keep_a_method_call_on_a_value_raw() {
+    let source = "#counter(heading).update(0)\n#set heading(numbering: \"A.1\")\n\n= Appendix\n";
+    let d = from_typst(source);
+    assert_eq!(d.content[0].kind.as_str(), kind::RAW_TYPST);
+    assert_eq!(typ(&d), source);
+}
+
+#[test]
+fn horizontal_rules_should_be_dividers_unless_read_as_lines() {
+    let d = doc(vec![para(vec![text("A")]), Node::new(kind::HORIZONTAL_RULE), para(vec![text("B")])]);
+    assert_eq!(typ(&d), "A\n\n#divider()\n\nB\n");
+    assert_blocks_round_trip(&d);
+    let lines = "A\n\n#line(length: 100%)\n\nB\n";
+    let imported = from_typst(lines);
+    assert_eq!(imported.content[1].kind.as_str(), kind::HORIZONTAL_RULE);
+    assert_eq!(typ(&imported), lines);
+    assert_typst_round_trip("A\n\n#divider()\n\nB\n");
+}
+
+#[test]
+fn importer_should_read_a_heading_call_as_a_heading() {
+    let source = "#heading(numbering: none)[Abstract] <abstract>\n\n#set heading(numbering: \"1.\")\n\n#heading(level: 2, outlined: false)[Not in the outline]\n\nText\n";
+    let d = from_typst(source);
+    let (first, second) = (&d.content[0], &d.content[2]);
+    assert_eq!((first.kind.as_str(), first.u64_attr("level"), first.str_attr("label")), (kind::HEADING, Some(1), Some("<abstract>")));
+    assert_eq!((second.kind.as_str(), second.u64_attr("level")), (kind::HEADING, Some(2)));
+    assert_eq!(typ(&d), source);
+    assert_typst_round_trip(source);
+}
+
+#[test]
+fn heading_calls_should_write_a_changed_level() {
+    let mut d = from_typst("#heading(numbering: none)[Abstract]\n");
+    d.content[0].attrs.insert("level".into(), 3.into());
+    assert_eq!(typ(&d), "#heading(level: 3, numbering: none)[Abstract]\n");
+    let mut d = from_typst("#heading(level: 2, numbering: none)[Abstract]\n");
+    d.content[0].attrs.insert("level".into(), 1.into());
+    assert_eq!(typ(&d), "#heading(level: 1, numbering: none)[Abstract]\n");
+}
+
+#[test]
+fn importer_should_read_quotes_with_their_arguments() {
+    let source = "#set quote(block: true)\n\n#quote(attribution: [Plato])[\n  I know that I know nothing.\n]\n\nSaid #quote[nothing] inline.\n\n#quote(attribution: [Plato])[One line.]\n";
+    let d = from_typst(source);
+    assert_eq!(d.content[1].kind.as_str(), kind::BLOCKQUOTE);
+    assert_eq!(d.content[3].kind.as_str(), kind::BLOCKQUOTE);
+    assert_eq!(d.content[2].kind.as_str(), kind::PARAGRAPH);
+    assert_eq!(typ(&d), source);
+    assert_typst_round_trip(source);
+}
+
+#[test]
+fn importer_should_read_a_bodyless_web_link_as_a_link() {
+    let source = "See #link(\"https://typst.app\") and #link(\"mailto:a@b.c\").\n";
+    let d = from_typst(source);
+    let link = &d.content[0].content[1];
+    assert_eq!((link.text.as_deref(), link.marks.first().and_then(Mark::href)), (Some("https://typst.app"), Some("https://typst.app")));
+    assert_eq!(d.content[0].content[3].kind.as_str(), kind::RAW_INLINE);
+    assert_typst_round_trip(source);
+}
+
+#[test]
+fn a_quote_with_empty_arguments_should_be_mycels_block_quote() {
+    // An editor may hold `[]` for a quote that has no arguments.
+    let quote = Node::new(kind::BLOCKQUOTE).attr("args", serde_json::json!([])).with(vec![para(vec![text("Q")])]);
+    assert_eq!(typ(&doc(vec![quote])), "#quote(block: true)[\n  Q\n]\n");
+    // A bare `#quote[..]` on its own line stays a call, as it was.
+    let source = "#quote[\n  Q\n]\n";
+    assert_eq!(from_typst(source).content[0].kind.as_str(), kind::FUNCTION_BLOCK);
 }

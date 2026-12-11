@@ -125,7 +125,9 @@ pub struct Mark {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Template {
     /// Package spec, e.g. `@preview/charged-ieee:0.1.4`, or a template file
-    /// next to the document, e.g. `template.typ`.
+    /// next to the document, e.g. `template.typ`. Empty for a template the
+    /// document defines itself (`#let conf(..) = ..` in the `preamble`),
+    /// which has no import.
     pub package: String,
     /// Imported names; `["*"]` for a wildcard import. Empty for a module
     /// import (see `module`).
