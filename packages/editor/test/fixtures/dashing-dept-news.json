@@ -55,7 +55,7 @@
       ]
     },
     {
-      "type": "functionBlock",
+      "type": "blockquote",
       "attrs": {
         "args": [
           {
@@ -66,9 +66,7 @@
             "name": "attribution",
             "value": "[Prof. Herzog]"
           }
-        ],
-        "hasBody": true,
-        "name": "quote"
+        ]
       },
       "content": [
         {

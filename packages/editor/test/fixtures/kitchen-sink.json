@@ -300,7 +300,10 @@
       ]
     },
     {
-      "type": "horizontalRule"
+      "type": "horizontalRule",
+      "attrs": {
+        "form": "line"
+      }
     },
     {
       "type": "image",

@@ -343,10 +343,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/math/equation/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/math/equation/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/math/equation/"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -472,10 +478,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/meta/bibliography/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/meta/bibliography/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/meta/bibliography/"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -488,10 +500,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/meta/cite/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/meta/cite/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/meta/cite/"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -571,10 +589,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/meta/figure/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/meta/figure/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/meta/figure/"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -587,10 +611,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/layout/table/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/layout/table/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/layout/table/"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -669,10 +699,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/meta/ref/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/meta/ref/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/meta/ref/"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -840,10 +876,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/layout/enum/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/layout/enum/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/layout/enum/"
+                      }
+                    }
+                  ]
                 }
               ]
             }
@@ -856,10 +898,16 @@
               "type": "paragraph",
               "content": [
                 {
-                  "type": "rawInline",
-                  "attrs": {
-                    "source": "#link(\"https://typst.app/docs/reference/meta/cite/\")"
-                  }
+                  "type": "text",
+                  "text": "https://typst.app/docs/reference/meta/cite/",
+                  "marks": [
+                    {
+                      "type": "link",
+                      "attrs": {
+                        "href": "https://typst.app/docs/reference/meta/cite/"
+                      }
+                    }
+                  ]
                 }
               ]
             }

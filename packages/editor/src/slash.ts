@@ -33,7 +33,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "code", label: "Code block", hint: "```", keywords: "raw pre", run: (e) => e.chain().focus().toggleCodeBlock().run() },
   { id: "math", label: "Math", hint: "$ $", keywords: "equation formula", run: (e) => e.chain().focus().insertContent({ type: "mathBlock" }).run() },
   { id: "typst", label: "Typst code", hint: "#", keywords: "raw source function", run: (e) => e.chain().focus().insertContent({ type: "rawTypst" }).run() },
-  { id: "divider", label: "Divider", hint: "#line", keywords: "hr horizontal rule line", run: (e) => e.chain().focus().setHorizontalRule().run() },
+  { id: "divider", label: "Divider", hint: "#divider", keywords: "hr horizontal rule line divider", run: (e) => e.chain().focus().setHorizontalRule().run() },
   {
     id: "table",
     label: "Table",
