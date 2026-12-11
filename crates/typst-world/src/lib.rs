@@ -16,6 +16,9 @@
 //! [`MycelWorld::add_package_archive`] and compiles again. Typst's incremental
 //! compilation makes that recompile cheap.
 
+/// Mycel's plugins built into the binary (feature `bundled-plugins`).
+#[cfg(feature = "bundled-plugins")]
+pub mod bundled;
 mod engine;
 mod inspect;
 mod plugin;

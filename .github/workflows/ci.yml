@@ -32,10 +32,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -j 4 -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets -j 4 -- -D warnings
+          cargo clippy -p mycel-world --all-targets --features bundled-plugins -j 4 -- -D warnings
 
       - name: Tests
-        run: cargo test --workspace -j 4
+        run: |
+          cargo test --workspace -j 4
+          cargo test -p mycel-world --features bundled-plugins -j 4 bundled
 
   packages:
     name: Packages (WASM, tests)

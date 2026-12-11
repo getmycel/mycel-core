@@ -11,6 +11,8 @@ default = ["embed-fonts"]
 embed-fonts = ["dep:typst-assets"]
 # Find the fonts installed on the system (fontdb/fontconfig); native builds only.
 system-fonts = ["typst-kit/scan-fonts"]
+# Build Mycel's plugins (`plugins/`) into the binary: `bundled::specs`, `bundled::files`.
+bundled-plugins = ["dep:include_dir"]
 
 [dependencies]
 typst.workspace = true
@@ -28,6 +30,7 @@ thiserror.workspace = true
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tar = { version = "0.4", default-features = false }
 toml = "0.9"
+include_dir = { version = "0.7", optional = true }
 
 [dev-dependencies]
 ureq = "3"
