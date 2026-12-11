@@ -24,3 +24,4 @@ export * from "./empty-line";
 export * from "./style-marks";
 export * from "./yjs-docs";
 export * from "./table";
+export * from "./title";

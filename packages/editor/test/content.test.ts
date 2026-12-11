@@ -1,6 +1,6 @@
 /** Content blocks as plain markup (template option fields). */
 import { describe, expect, test } from "bun:test";
-import { unwrapContent, wrapContent } from "../src/content";
+import { documentTitle, unwrapContent, wrapContent } from "../src/content";
 
 describe("unwrapContent", () => {
   test("should_return_markup_inside_a_single_content_block", () => {
@@ -42,5 +42,21 @@ describe("wrapContent", () => {
     for (const markup of ["", "plain", "a [b] *c*", "x \\] y"]) {
       expect(unwrapContent(wrapContent(markup))).toBe(markup);
     }
+  });
+});
+
+describe("documentTitle", () => {
+  const withTitle = (value: string) => ({ document: { args: [{ name: "author", value: '"T"' }, { name: "title", value }], at: 0 } });
+
+  test("should_read_a_content_block_or_a_plain_string", () => {
+    expect(documentTitle(withTitle("[A *bold* paper]"))).toBe("A bold paper");
+    expect(documentTitle(withTitle('"Notes"'))).toBe("Notes");
+  });
+
+  test("should_give_nothing_for_other_code_or_no_metadata", () => {
+    expect(documentTitle(withTitle("title"))).toBeUndefined();
+    expect(documentTitle(withTitle("[ ]"))).toBeUndefined();
+    expect(documentTitle({ package: "@preview/x:1.0.0" })).toBeUndefined();
+    expect(documentTitle(null)).toBeUndefined();
   });
 });

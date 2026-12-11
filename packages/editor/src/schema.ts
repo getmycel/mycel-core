@@ -21,6 +21,7 @@ import { MycelImage, type ResolveImage } from "./image";
 import { MycelTable, MycelTableCell, MycelTableHeader, MycelTableRow, outsideTableCells } from "./table";
 import HorizontalRule from "@tiptap/extension-horizontal-rule";
 import { rawDisplay } from "./raw-kind";
+import { Title } from "./title";
 import { InlineCalls, TypstColor, TypstHighlight, TypstSmallcaps, TypstSub, TypstSuper } from "./style-marks";
 import { openSelectedSource, sourceNodeView } from "./source-view";
 import Bold from "@tiptap/extension-bold";
@@ -36,6 +37,7 @@ import Strike from "@tiptap/extension-strike";
 export const BLOCK_TYPES = [
   "paragraph",
   "heading",
+  "title",
   "bulletList",
   "orderedList",
   "listItem",
@@ -326,6 +328,7 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
     }),
     MycelDocument,
     TypstHeading,
+    Title,
     TypstBold,
     TypstItalic,
     TypstOrderedList,
