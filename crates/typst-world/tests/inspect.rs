@@ -191,3 +191,24 @@ fn package_functions_should_mark_what_the_package_passes_on_from_elsewhere() {
     assert_eq!(own, ["theorem"]);
     assert_eq!(passed_on, ["fa-down", "fa-up", "text"]);
 }
+
+#[test]
+fn defined_functions_should_read_a_template_from_its_definition() {
+    let code = "#import \"@preview/x:0.1.0\": *\n\n/// The paper's look.\n#let conf(title: [Paper], authors: (), doc) = {\n  doc\n}\n#let rest(..args) = none\n#let value = 1\n";
+    let found = mycel_world::defined_functions(code);
+    let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["conf", "rest"]);
+    let conf = &found[0];
+    assert_eq!(conf.docs.as_deref(), Some("The paper's look."));
+    let params: Vec<(Option<&str>, ParamKind, Option<&str>)> =
+        conf.params.iter().map(|p| (p.name.as_deref(), p.kind, p.default.as_deref())).collect();
+    assert_eq!(
+        params,
+        [
+            (Some("title"), ParamKind::Named, Some("[Paper]")),
+            (Some("authors"), ParamKind::Named, Some("()")),
+            (Some("doc"), ParamKind::Positional, None),
+        ]
+    );
+    assert_eq!(found[1].params[0].kind, ParamKind::Variadic);
+}

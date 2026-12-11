@@ -21,6 +21,28 @@
   },
   "content": [
     {
+      "type": "title",
+      "content": [
+        {
+          "type": "text",
+          "text": "The "
+        },
+        {
+          "type": "text",
+          "text": "whole",
+          "marks": [
+            {
+              "type": "bold"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": " sink"
+        }
+      ]
+    },
+    {
       "type": "heading",
       "attrs": {
         "label": "<intro>",
@@ -300,7 +322,10 @@
       ]
     },
     {
-      "type": "horizontalRule"
+      "type": "horizontalRule",
+      "attrs": {
+        "form": "line"
+      }
     },
     {
       "type": "image",

@@ -54,7 +54,7 @@ pub use engine::{
     CompileOutput, Diagnostic, Engine, ExportError, HtmlOutput, Jump, PagePoint, Severity, SnippetPage,
 };
 pub use regions::{EditorRegions, PageRect, PlainPage, RangeText, TextArea, TextStyle};
-pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind};
+pub use inspect::{FunctionInfo, InspectError, PackageFunctions, ParamDoc, ParamKind, defined_functions};
 pub use plugin::{Command, CommandArg, Permissions, PluginError, PluginManifest};
 pub use template::{TemplateChoice, TemplateError, TemplateStarter};
 pub use sdk::{Request, ResourceResponse, SDK_SPEC, encode_key};

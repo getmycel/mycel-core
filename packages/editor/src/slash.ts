@@ -23,9 +23,10 @@ export interface SlashItem {
 
 /** The blocks offered by the menu, in display order. */
 export const SLASH_ITEMS: readonly SlashItem[] = [
-  { id: "h1", label: "Heading 1", hint: "=", keywords: "title h1", run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
+  { id: "h1", label: "Heading 1", hint: "=", keywords: "h1", run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
   { id: "h2", label: "Heading 2", hint: "==", keywords: "subtitle h2", run: (e) => e.chain().focus().setHeading({ level: 2 }).run() },
   { id: "h3", label: "Heading 3", hint: "===", keywords: "h3", run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
+  { id: "title", label: "Title", hint: "#title", keywords: "document title", run: (e) => e.chain().focus().setNode("title").run() },
   { id: "bullet", label: "Bulleted list", hint: "-", keywords: "ul unordered", run: (e) => e.chain().focus().toggleBulletList().run() },
   { id: "numbered", label: "Numbered list", hint: "+", keywords: "ol ordered enum", run: (e) => e.chain().focus().toggleOrderedList().run() },
   { id: "task", label: "Task list", hint: "[ ]", keywords: "todo checkbox", run: (e) => e.chain().focus().toggleTaskList().run() },
@@ -33,7 +34,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "code", label: "Code block", hint: "```", keywords: "raw pre", run: (e) => e.chain().focus().toggleCodeBlock().run() },
   { id: "math", label: "Math", hint: "$ $", keywords: "equation formula", run: (e) => e.chain().focus().insertContent({ type: "mathBlock" }).run() },
   { id: "typst", label: "Typst code", hint: "#", keywords: "raw source function", run: (e) => e.chain().focus().insertContent({ type: "rawTypst" }).run() },
-  { id: "divider", label: "Divider", hint: "#line", keywords: "hr horizontal rule line", run: (e) => e.chain().focus().setHorizontalRule().run() },
+  { id: "divider", label: "Divider", hint: "#divider", keywords: "hr horizontal rule line divider", run: (e) => e.chain().focus().setHorizontalRule().run() },
   {
     id: "table",
     label: "Table",

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Closure, FnArg, Mark, Node, Template, kind, mark};
+use crate::model::{Closure, DocumentSet, FnArg, Mark, Node, Template, kind, mark};
 
 /// The result of [`to_typst`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -155,6 +155,29 @@ impl Writer {
         self.newline();
     }
 
+    /// Preamble statements `range`, with the header's `#set document(..)`
+    /// before the one at its place (then `None`).
+    fn preamble_part(&mut self, t: &Template, range: std::ops::Range<usize>, document: &mut Option<&DocumentSet>) {
+        for index in range {
+            if let Some(set) = document.filter(|set| set.at == index) {
+                *document = None;
+                self.document_set(set);
+            }
+            self.preamble_line(&t.preamble[index]);
+        }
+    }
+
+    /// `#set document(..)`: on one line, or one argument per line as read.
+    fn document_set(&mut self, set: &DocumentSet) {
+        if set.multiline || !set.args_end.is_empty() || set.args.iter().any(|arg| !arg.comments.is_empty() || arg.note.is_some()) {
+            self.code("#set document(");
+            self.header_args(set.args.iter(), &set.args_end);
+        } else {
+            self.code(&format!("#set document({})", format_args(&set.args)));
+        }
+        self.newline();
+    }
+
     /// `#show: doc => conf(.., doc, ..)`: the body goes back where it was
     /// among the arguments, one argument per line as with `.with(..)`.
     fn closure_show(&mut self, function: &str, t: &Template, closure: &Closure) {
@@ -222,14 +245,20 @@ impl Writer {
             }
         };
         let import_at = t.import_at.min(t.preamble.len());
-        for line in &t.preamble[..import_at] {
-            self.preamble_line(line);
+        let mut document = t.document.as_ref();
+        self.preamble_part(t, 0..import_at, &mut document);
+        // A template the document defines has no import.
+        if !t.package.is_empty() {
+            self.code(&import);
+            self.newline();
         }
-        self.code(&import);
-        self.newline();
         let class_at = t.class.as_ref().map_or(t.preamble.len(), |class| class.at.clamp(import_at, t.preamble.len()));
-        for line in &t.preamble[import_at..class_at] {
-            self.preamble_line(line);
+        self.preamble_part(t, import_at..class_at, &mut document);
+        // Last in the setup: right before the show rule (a class's `#let` first).
+        if t.class.is_none()
+            && let Some(set) = document.take()
+        {
+            self.document_set(set);
         }
         if let Some(class) = &t.class {
             self.verbatim(&format!("#let {} = {function}(", class.pattern));
@@ -239,8 +268,9 @@ impl Writer {
                 self.header_args(t.args.iter(), &t.args_end);
             }
             self.newline();
-            for line in &t.preamble[class_at..] {
-                self.preamble_line(line);
+            self.preamble_part(t, class_at..t.preamble.len(), &mut document);
+            if let Some(set) = document.take() {
+                self.document_set(set);
             }
             self.verbatim(&format!("#show: {}", class.show));
         } else if let Some(closure) = &t.closure {
@@ -285,10 +315,34 @@ impl Writer {
             kind::PARAGRAPH => self.inline(&node.content),
             kind::HEADING => {
                 let level = node.u64_attr("level").unwrap_or(1).clamp(1, 6);
-                self.raw(&"=".repeat(usize::try_from(level).unwrap_or(1)));
-                self.raw(" ");
+                let args = node_args(node);
+                if args.is_empty() {
+                    self.raw(&"=".repeat(usize::try_from(level).unwrap_or(1)));
+                    self.raw(" ");
+                    self.line_start = true;
+                    self.inline(&node.content);
+                } else {
+                    // `#heading(numbering: none)[..]`: the level goes in its
+                    // `level:` argument, which is added when it isn't 1.
+                    let mut args = args;
+                    match args.iter_mut().find(|arg| arg.name.as_deref() == Some("level")) {
+                        Some(arg) => arg.value = level.to_string(),
+                        None if level != 1 => args.insert(0, FnArg::named("level", level.to_string())),
+                        None => {}
+                    }
+                    self.code(&format!("#heading({})[", format_args(&args)));
+                    self.line_start = true;
+                    self.inline(&node.content);
+                    self.code("]");
+                }
+            }
+            // Without text of its own, the title `set document` gives.
+            kind::TITLE if node.content.is_empty() => self.code("#title()"),
+            kind::TITLE => {
+                self.code("#title[");
                 self.line_start = true;
                 self.inline(&node.content);
+                self.code("]");
             }
             kind::BULLET_LIST => self.list(node, ListStyle::Bullet, path)?,
             kind::ORDERED_LIST => {
@@ -296,12 +350,23 @@ impl Writer {
             }
             kind::TASK_LIST => self.list(node, ListStyle::Task, path)?,
             kind::BLOCKQUOTE => {
-                self.code("#quote(block: true)[");
-                self.body(&node.content, path)?;
+                // Read from `#quote(attribution: ..)[..]`, it keeps its
+                // arguments. None (an editor may hold `[]` for "none") is
+                // Mycel's own block quote.
+                let args = format_args(&node_args(node));
+                if args.is_empty() {
+                    self.code("#quote(block: true)[");
+                } else {
+                    self.code(&format!("#quote({args})["));
+                }
+                self.call_body(node, path)?;
                 self.code("]");
             }
             kind::CODE_BLOCK => self.code_block(node),
-            kind::HORIZONTAL_RULE => self.code("#line(length: 100%)"),
+            // Typst's divider (0.15), which templates style; one read as a
+            // full-width line stays one.
+            kind::HORIZONTAL_RULE if node.str_attr("form") == Some("line") => self.code("#line(length: 100%)"),
+            kind::HORIZONTAL_RULE => self.code("#divider()"),
             kind::IMAGE => self.image(node),
             kind::MATH_BLOCK => {
                 let src = node.str_attr("src").unwrap_or_default().trim();
@@ -437,12 +502,7 @@ impl Writer {
 
     fn function(&mut self, node: &Node, path: &mut Vec<usize>) -> Result<(), SerializeError> {
         let name = node.str_attr("name").unwrap_or("none");
-        let args: Vec<FnArg> = node
-            .attrs
-            .get("args")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
-        let args = args.iter().map(format_arg).collect::<Vec<_>>().join(", ");
+        let args = format_args(&node_args(node));
         let has_body = node.bool_attr("hasBody");
         let call = match (args.is_empty(), has_body) {
             (true, true) => format!("#{name}["),
@@ -451,18 +511,23 @@ impl Writer {
         };
         self.code(&call);
         if has_body {
-            let paragraphs: Vec<&Node> =
-                node.content.iter().filter(|n| !is_empty_paragraph(n)).collect();
-            match paragraphs.as_slice() {
-                // A one-line body stays on one line: `#align(right)[text]`.
-                [] if node.bool_attr("inline") => {}
-                [only] if node.bool_attr("inline") && only.kind == kind::PARAGRAPH => {
-                    self.line_start = true;
-                    self.inline(&only.content);
-                }
-                _ => self.body(&node.content, path)?,
-            }
+            self.call_body(node, path)?;
             self.code("]");
+        }
+        Ok(())
+    }
+
+    /// A call's body between its `[` and `]`.
+    fn call_body(&mut self, node: &Node, path: &mut Vec<usize>) -> Result<(), SerializeError> {
+        let paragraphs: Vec<&Node> = node.content.iter().filter(|n| !is_empty_paragraph(n)).collect();
+        match paragraphs.as_slice() {
+            // A one-line body stays on one line: `#align(right)[text]`.
+            [] if node.bool_attr("inline") => {}
+            [only] if node.bool_attr("inline") && only.kind == kind::PARAGRAPH => {
+                self.line_start = true;
+                self.inline(&only.content);
+            }
+            _ => self.body(&node.content, path)?,
         }
         Ok(())
     }
@@ -942,6 +1007,16 @@ fn format_arg(arg: &FnArg) -> String {
         Some(name) => format!("{name}: {}", arg.value),
         None => arg.value.clone(),
     }
+}
+
+/// Arguments on one line, `a, name: b`.
+fn format_args(args: &[FnArg]) -> String {
+    args.iter().map(format_arg).collect::<Vec<_>>().join(", ")
+}
+
+/// A node's `args` attribute ([`FnArg`] list); none when missing.
+fn node_args(node: &Node) -> Vec<FnArg> {
+    node.attrs.get("args").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
 /// The name `#import <source>` binds without `as` (`source` is a Typst

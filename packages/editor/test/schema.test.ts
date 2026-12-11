@@ -87,7 +87,7 @@ test("kitchen sink covers every block type", () => {
     types.add(node.type.name);
   });
   for (const type of [
-    "heading", "paragraph", "bulletList", "orderedList", "taskList", "taskItem",
+    "heading", "title", "paragraph", "bulletList", "orderedList", "taskList", "taskItem",
     "blockquote", "codeBlock", "horizontalRule", "image", "mathBlock",
     "mathInline", "rawTypst", "functionBlock", "hardBreak",
   ]) {

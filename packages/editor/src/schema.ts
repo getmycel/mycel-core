@@ -21,6 +21,7 @@ import { MycelImage, type ResolveImage } from "./image";
 import { MycelTable, MycelTableCell, MycelTableHeader, MycelTableRow, outsideTableCells } from "./table";
 import HorizontalRule from "@tiptap/extension-horizontal-rule";
 import { rawDisplay } from "./raw-kind";
+import { Title } from "./title";
 import { InlineCalls, TypstColor, TypstHighlight, TypstSmallcaps, TypstSub, TypstSuper } from "./style-marks";
 import { openSelectedSource, sourceNodeView } from "./source-view";
 import Bold from "@tiptap/extension-bold";
@@ -36,6 +37,7 @@ import Strike from "@tiptap/extension-strike";
 export const BLOCK_TYPES = [
   "paragraph",
   "heading",
+  "title",
   "bulletList",
   "orderedList",
   "listItem",
@@ -70,6 +72,13 @@ const BlockAttributes = Extension.create({
           label: { default: null, keepOnSplit: false },
         },
       },
+      // The arguments of a heading or quote read from its call
+      // (`#heading(numbering: none)[..]`, `#quote(attribution: ..)[..]`),
+      // as `[{ name, value }]`; a quote's one-line body (`inline`).
+      { types: ["heading", "blockquote"], attributes: { args: { default: null, keepOnSplit: false } } },
+      { types: ["blockquote"], attributes: { inline: { default: null } } },
+      // `"line"` for a rule read as `#line(length: 100%)`, which it writes back.
+      { types: ["horizontalRule"], attributes: { form: { default: null } } },
     ];
   },
 });
@@ -319,6 +328,7 @@ export function mycelExtensions({ history = true, resolveImage }: MycelExtension
     }),
     MycelDocument,
     TypstHeading,
+    Title,
     TypstBold,
     TypstItalic,
     TypstOrderedList,

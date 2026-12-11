@@ -50,3 +50,18 @@ export function wrapContent(markup: string): string {
   const body = chars.map((c, i) => (unmatched.has(i) ? `\\${c}` : c)).join("");
   return `[${body}${dangling ? "\\" : ""}]`;
 }
+
+/**
+ * The title a template header's `set document(title: ..)` gives (`template`
+ * as the doc's `template` attribute), as plain text: a content block's markup
+ * without `*`, `_`, `` ` `` and `\`, or a plain string. `undefined` for none
+ * or any other code.
+ */
+export function documentTitle(template: unknown): string | undefined {
+  const args = (template as { document?: { args?: { name?: string; value?: string }[] } } | null)?.document?.args;
+  const value = args?.find((arg) => arg.name === "title")?.value;
+  if (typeof value !== "string") return undefined;
+  const plain = /^"([^"\\]*)"$/.exec(value.trim())?.[1];
+  const text = (plain ?? unwrapContent(value)?.replace(/[*_`\\]/g, ""))?.trim();
+  return text || undefined;
+}
