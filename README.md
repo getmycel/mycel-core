@@ -17,6 +17,7 @@ submodule.
 | `crates/typst-world` | `mycel-world` | Typst `World`, package store, fonts, the `@mycel/sdk` package, `Engine` (SVG, PDF, diagnostics) |
 | `crates/convert` | `mycel-convert` | `.docx` and Markdown import to Typst |
 | `crates/sync` | `mycel-sync` | Sync protocol: device keys, signed per-author entry logs, version vectors |
+| `crates/sync-client` | `mycel-sync-client` | Connects a device to a sync server over WebSocket (tokio, rustls) |
 | `crates/engine-wasm` | `mycel-engine-wasm` | WebAssembly bindings for the engine |
 | `crates/convert-wasm` | `mycel-convert-wasm` | WebAssembly bindings for import (a separate, small module) |
 | `packages/editor` | `@mycel/editor` | Tiptap 3 schema mirroring the Rust model |

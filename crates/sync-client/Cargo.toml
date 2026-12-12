@@ -1,0 +1,24 @@
+[package]
+name = "mycel-sync-client"
+description = "Connects a Mycel device to a sync server over WebSocket"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+mycel-sync.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["sync", "macros", "time"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+# The pure-Rust-friendly crypto provider; rustls has none by default here.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "sync"] }
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+
+[lints]
+workspace = true

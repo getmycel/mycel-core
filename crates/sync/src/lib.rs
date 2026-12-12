@@ -43,7 +43,7 @@ mod snapshot;
 mod store;
 mod vector;
 
-pub use auth::{AuthError, Challenge, PROOF_LEN, Proof};
+pub use auth::{ANSWER_LEN, AuthError, Challenge, PROOF_LEN, Proof, answer_challenge, read_answer};
 pub use entry::{
     Entry, EntryError, FORMAT_V1, HEADER_LEN, Header, MAX_PAYLOAD_LEN, PayloadKind, SIGNATURE_LEN,
 };
