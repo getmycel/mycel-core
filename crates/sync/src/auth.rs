@@ -7,6 +7,15 @@
 //! `authenticated` key a [`Session`](crate::Session) checks the peer's Hello
 //! against.
 //!
+//! # Over a connection
+//!
+//! A server and a connecting client use three binary messages:
+//!
+//! 1. server → client: a 32-byte challenge;
+//! 2. client → server: [`answer_challenge`]'s [`ANSWER_LEN`] bytes (its proof,
+//!    then its own challenge), which the server reads with [`read_answer`];
+//! 3. server → client: the server's [`Proof`] of the client's challenge.
+//!
 //! Challenges are fresh per connection, so a proof can't be replayed on
 //! another one. The handshake doesn't bind to the transport, so run it over a
 //! channel that is already encrypted (TLS, or `WireGuard` on a tailnet).
@@ -31,11 +40,14 @@ pub struct Proof {
     signature: [u8; 64],
 }
 
+/// Length of a client's answer: its proof, then its own challenge.
+pub const ANSWER_LEN: usize = PROOF_LEN + 32;
+
 /// Why a proof didn't verify.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AuthError {
-    /// The bytes aren't [`PROOF_LEN`] long.
-    #[error("proof must be {PROOF_LEN} bytes, got {0}")]
+    /// A handshake message has the wrong length.
+    #[error("handshake message has {0} bytes")]
     Length(usize),
     /// The signature doesn't verify for this workspace and challenge.
     #[error("proof doesn't verify")]
@@ -100,6 +112,50 @@ impl Proof {
     }
 }
 
+/// Client side of the handshake: proves `key` for the server's challenge
+/// (the bytes it received) and adds the client's own challenge `mine`.
+///
+/// # Errors
+///
+/// [`AuthError::Length`] if the server's challenge isn't 32 bytes.
+pub fn answer_challenge(
+    key: &DeviceKey,
+    workspace: &WorkspaceId,
+    server_challenge: &[u8],
+    mine: &Challenge,
+) -> Result<[u8; ANSWER_LEN], AuthError> {
+    let challenge = Challenge(
+        server_challenge
+            .try_into()
+            .map_err(|_| AuthError::Length(server_challenge.len()))?,
+    );
+    let mut out = [0; ANSWER_LEN];
+    out[..PROOF_LEN].copy_from_slice(&Proof::sign(key, workspace, &challenge).encode());
+    out[PROOF_LEN..].copy_from_slice(&mine.0);
+    Ok(out)
+}
+
+/// Server side of the handshake: checks a client's answer to `sent`, and
+/// returns the client's key and the challenge it wants signed.
+///
+/// # Errors
+///
+/// [`AuthError::Length`] or [`AuthError::BadSignature`].
+pub fn read_answer(
+    workspace: &WorkspaceId,
+    sent: &Challenge,
+    answer: &[u8],
+) -> Result<(AuthorId, Challenge), AuthError> {
+    let answer: &[u8; ANSWER_LEN] = answer
+        .try_into()
+        .map_err(|_| AuthError::Length(answer.len()))?;
+    let (proof, theirs) = answer.split_at(PROOF_LEN);
+    let author = Proof::decode(proof)?.verify(workspace, sent)?;
+    let mut challenge = [0; 32];
+    challenge.copy_from_slice(theirs);
+    Ok((author, Challenge(challenge)))
+}
+
 fn message(workspace: &WorkspaceId, challenge: &Challenge) -> Vec<u8> {
     [SIGNING_CONTEXT, workspace.as_bytes(), &challenge.0].concat()
 }
@@ -122,6 +178,32 @@ mod tests {
         assert_eq!(
             proof.verify(&WorkspaceId::from_bytes([5; 32]), &challenge),
             Err(AuthError::BadSignature)
+        );
+    }
+
+    #[test]
+    fn both_sides_should_learn_each_others_key() {
+        let client = DeviceKey::from_seed(&[1; 32]);
+        let server = DeviceKey::from_seed(&[2; 32]);
+        let workspace = WorkspaceId::from_bytes([3; 32]);
+        let sent = Challenge([4; 32]);
+        let mine = Challenge([5; 32]);
+
+        let answer = answer_challenge(&client, &workspace, &sent.0, &mine).unwrap();
+        let (author, theirs) = read_answer(&workspace, &sent, &answer).unwrap();
+        assert_eq!(author, client.author());
+        assert_eq!(theirs, mine);
+        let reply = Proof::sign(&server, &workspace, &theirs).encode();
+        let proven = Proof::decode(&reply).unwrap().verify(&workspace, &mine);
+        assert_eq!(proven, Ok(server.author()));
+
+        assert_eq!(
+            read_answer(&workspace, &Challenge([9; 32]), &answer),
+            Err(AuthError::BadSignature)
+        );
+        assert_eq!(
+            answer_challenge(&client, &workspace, &[0; 5], &mine),
+            Err(AuthError::Length(5))
         );
     }
 
