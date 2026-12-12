@@ -355,7 +355,7 @@ mod tests {
     fn first(payload: &[u8]) -> Entry {
         Entry::sign(
             &key(),
-            WorkspaceId::from_creator(&key().author()),
+            WorkspaceId::new(&key().author(), &crate::WorkspaceNonce::from_bytes([0; 16])),
             DocId::from_bytes([9; 16]),
             0,
             1,

@@ -43,7 +43,8 @@ async fn serve_one(store: Arc<Mutex<MemoryStore>>, admit: bool) -> SocketAddr {
         let Some(Ok(WsMessage::Binary(answer))) = socket.next().await else {
             return;
         };
-        let (author, theirs) = read_answer(&workspace, &sent, &answer).unwrap();
+        let answer = read_answer(&workspace, &sent, &answer).unwrap();
+        let (author, theirs) = (answer.author, answer.challenge);
         if !admit {
             let _ = socket.close(None).await;
             return;
@@ -117,6 +118,7 @@ fn config(addr: SocketAddr, writer: &Writer) -> Config {
         key: writer.key.clone(),
         workspace: writer.workspace,
         schema: 1,
+        creator_nonce: None,
         pinned_server: None,
     }
 }

@@ -351,7 +351,7 @@ mod tests {
         let key = DeviceKey::from_seed(&[1; 32]);
         Entry::sign(
             &key,
-            WorkspaceId::from_creator(&key.author()),
+            WorkspaceId::new(&key.author(), &crate::WorkspaceNonce::from_bytes([0; 16])),
             DocId::from_bytes([2; 16]),
             0,
             seq,
@@ -404,7 +404,7 @@ mod tests {
         round_trip(&Message::Snapshot(
             Snapshot::sign(
                 &key,
-                WorkspaceId::from_creator(&key.author()),
+                WorkspaceId::new(&key.author(), &crate::WorkspaceNonce::from_bytes([0; 16])),
                 DocId::from_bytes([2; 16]),
                 0,
                 Vector::new(),

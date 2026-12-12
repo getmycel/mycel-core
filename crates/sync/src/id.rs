@@ -1,6 +1,35 @@
 //! Fixed-size identifiers.
 
 use std::fmt;
+use std::str::FromStr;
+
+use thiserror::Error;
+
+/// Why a string isn't an id.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[error("expected {expected} lowercase or uppercase hex characters")]
+pub struct ParseIdError {
+    /// How many hex characters the id has.
+    pub expected: usize,
+}
+
+/// Reads `N` bytes from `2 * N` hex characters.
+fn parse_hex<const N: usize>(text: &str) -> Result<[u8; N], ParseIdError> {
+    let error = ParseIdError { expected: 2 * N };
+    let (pairs, []) = text.as_bytes().as_chunks::<2>() else {
+        return Err(error);
+    };
+    if pairs.len() != N {
+        return Err(error);
+    }
+    let digit = |c: u8| char::from(c).to_digit(16).ok_or(error);
+    let mut out = [0; N];
+    for (byte, &[high, low]) in out.iter_mut().zip(pairs) {
+        let value = digit(high)? << 4 | digit(low)?;
+        *byte = u8::try_from(value).map_err(|_| error)?;
+    }
+    Ok(out)
+}
 
 /// Writes bytes as lowercase hex.
 fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
@@ -34,6 +63,15 @@ macro_rules! byte_id {
             }
         }
 
+        impl FromStr for $name {
+            type Err = ParseIdError;
+
+            /// Reads the hex form [`Display`](fmt::Display) writes.
+            fn from_str(text: &str) -> Result<Self, ParseIdError> {
+                parse_hex(text).map(Self)
+            }
+        }
+
         impl fmt::Debug for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!(stringify!($name), "("))?;
@@ -46,7 +84,8 @@ macro_rules! byte_id {
 }
 
 byte_id!(
-    /// A workspace: a BLAKE3 key derivation over its creator's [`AuthorId`].
+    /// A workspace: a BLAKE3 key derivation over its creator's [`AuthorId`]
+    /// and a [`WorkspaceNonce`].
     WorkspaceId,
     32
 );
@@ -71,16 +110,35 @@ byte_id!(
     32
 );
 
-/// BLAKE3 context for [`WorkspaceId::from_creator`]. Never change it: it
-/// would change every workspace id.
+byte_id!(
+    /// Random bytes a creator picks for each new workspace, so one device can
+    /// create many. Take them from a secure random source. Only the creator
+    /// needs to keep them: it sends them once, in the handshake, to prove it
+    /// made the workspace.
+    WorkspaceNonce,
+    16
+);
+
+/// BLAKE3 context for [`WorkspaceId::new`]. Never change it: it would change
+/// every workspace id.
 const WORKSPACE_CONTEXT: &str = "mycel-sync 2026-12-12 workspace id";
 
 impl WorkspaceId {
-    /// The id of a workspace created by `creator`. Anyone holding the
-    /// creator's public key can check it, so a workspace can't be claimed by
-    /// someone else.
-    pub fn from_creator(creator: &AuthorId) -> Self {
-        Self(blake3::derive_key(WORKSPACE_CONTEXT, creator.as_bytes()))
+    /// The id of the workspace `creator` made with `nonce`. Anyone holding
+    /// the creator's public key and the nonce can check it, so a workspace
+    /// can't be claimed by another key.
+    #[must_use]
+    pub fn new(creator: &AuthorId, nonce: &WorkspaceNonce) -> Self {
+        let mut input = [0; AuthorId::LEN + WorkspaceNonce::LEN];
+        input[..AuthorId::LEN].copy_from_slice(creator.as_bytes());
+        input[AuthorId::LEN..].copy_from_slice(nonce.as_bytes());
+        Self(blake3::derive_key(WORKSPACE_CONTEXT, &input))
+    }
+
+    /// Whether `creator` made this workspace with `nonce`.
+    #[must_use]
+    pub fn is_created_by(&self, creator: &AuthorId, nonce: &WorkspaceNonce) -> bool {
+        *self == Self::new(creator, nonce)
     }
 }
 
@@ -89,11 +147,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workspace_id_should_differ_when_creator_differs() {
-        let a = WorkspaceId::from_creator(&AuthorId::from_bytes([1; 32]));
-        let b = WorkspaceId::from_creator(&AuthorId::from_bytes([2; 32]));
-        assert_ne!(a, b);
-        assert_eq!(a, WorkspaceId::from_creator(&AuthorId::from_bytes([1; 32])));
+    fn workspace_id_should_differ_when_creator_or_nonce_differs() {
+        let one = AuthorId::from_bytes([1; 32]);
+        let nonce = WorkspaceNonce::from_bytes([7; 16]);
+        let a = WorkspaceId::new(&one, &nonce);
+        assert_ne!(a, WorkspaceId::new(&AuthorId::from_bytes([2; 32]), &nonce));
+        assert_ne!(
+            a,
+            WorkspaceId::new(&one, &WorkspaceNonce::from_bytes([8; 16]))
+        );
+        assert!(a.is_created_by(&one, &nonce));
+        assert!(!a.is_created_by(&AuthorId::from_bytes([2; 32]), &nonce));
+    }
+
+    #[test]
+    fn from_str_should_read_what_display_writes() {
+        let id = WorkspaceId::from_bytes([0x3c; 32]);
+        assert_eq!(id.to_string().parse(), Ok(id));
+        assert_eq!(id.to_string().to_uppercase().parse(), Ok(id));
+        assert_eq!("abc".parse::<DocId>(), Err(ParseIdError { expected: 32 }));
+        assert_eq!(
+            "zz".repeat(16).parse::<DocId>(),
+            Err(ParseIdError { expected: 32 })
+        );
     }
 
     #[test]
