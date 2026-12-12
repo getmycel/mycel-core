@@ -26,6 +26,22 @@ impl Inlines {
         self.nodes.push(Node::text(text, marks.to_vec()));
     }
 
+    /// Appends inline Typst code (`#h(1fr)`).
+    pub(crate) fn raw(&mut self, source: &str) {
+        self.nodes.push(Node::new(kind::RAW_INLINE).attr("source", source));
+    }
+
+    /// Drops the inline code at the end, and the spaces around it.
+    pub(crate) fn trim_trailing_raw(&mut self) {
+        while let Some(last) = self.nodes.last() {
+            let blank = last.kind == kind::TEXT && last.text.as_deref().is_none_or(|t| t.trim().is_empty());
+            if !blank && last.kind != kind::RAW_INLINE {
+                break;
+            }
+            self.nodes.pop();
+        }
+    }
+
     /// Appends a line break.
     pub(crate) fn hard_break(&mut self) {
         self.nodes.push(Node::new(kind::HARD_BREAK));
