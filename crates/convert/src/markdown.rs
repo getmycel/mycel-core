@@ -298,7 +298,7 @@ impl Builder {
             }
             Frame::List { start, items, task } => self.block(list(start, items, task)),
             Frame::Table { rows, head, .. } => {
-                if let Some(node) = table(&rows, head) {
+                if let Some(node) = table(&rows, head, &[], &[]) {
                     self.block(node);
                 }
             }

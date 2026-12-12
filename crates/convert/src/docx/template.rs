@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::tables::CellMargins;
 use crate::xml::Element;
 
 /// Twips per point and per centimetre.
@@ -62,6 +63,9 @@ pub(crate) struct Sheet<'a> {
     pub(crate) text_language: Option<String>,
     /// Whether Word hyphenates the document (`w:autoHyphenation`).
     pub(crate) hyphenate: bool,
+    /// The distance between default tab stops in twips, once a tab in the
+    /// middle of a line needs the template's `tab` function.
+    pub(crate) tabs: Option<u64>,
 }
 
 impl<'a> Sheet<'a> {
@@ -127,6 +131,42 @@ impl<'a> Sheet<'a> {
             .map(|(id, _)| ((*id).to_string(), self.indent(Some(id))))
             .collect();
         out.insert(String::new(), self.indent(self.normal));
+        out
+    }
+
+    /// Each paragraph style's tab stops (`""` for the default style), set
+    /// along its chain from the base down.
+    pub(crate) fn tab_stops(&self) -> HashMap<String, Vec<Stop>> {
+        let stops = |id: Option<&str>| {
+            let mut stops = Vec::new();
+            for style in self.chain(id).into_iter().rev() {
+                apply_tabs(&mut stops, style.child("pPr").and_then(|p| p.child("tabs")));
+            }
+            stops
+        };
+        let mut out: HashMap<String, Vec<Stop>> = self
+            .styles
+            .iter()
+            .filter(|(_, style)| style.attr("type") == Some("paragraph"))
+            .map(|(id, _)| ((*id).to_string(), stops(Some(id))))
+            .collect();
+        out.insert(String::new(), stops(self.normal));
+        out
+    }
+
+    /// Each table style's cell margins (`""` for the default table style),
+    /// set along its chain from the base down.
+    pub(crate) fn table_margins(&self) -> HashMap<String, CellMargins> {
+        let margins = |id: &str| {
+            self.chain(Some(id)).into_iter().fold(CellMargins::default(), |margins, style| {
+                margins.or(CellMargins::read(style.child("tblPr").and_then(|p| p.child("tblCellMar"))))
+            })
+        };
+        let tables = self.styles.iter().filter(|(_, style)| style.attr("type") == Some("table"));
+        let mut out: HashMap<String, CellMargins> = tables.clone().map(|(id, _)| ((*id).to_string(), margins(id))).collect();
+        if let Some((id, _)) = tables.into_iter().find(|(_, style)| style.attr("default") == Some("1")) {
+            out.insert(String::new(), margins(id));
+        }
         out
     }
 
@@ -339,6 +379,16 @@ impl Lines {
     /// The space after such a paragraph, in points.
     pub(crate) fn after(self) -> f64 {
         self.after
+    }
+
+    /// The text size, in points.
+    pub(crate) fn size(self) -> f64 {
+        self.size
+    }
+
+    /// A single line's height in text sizes.
+    pub(crate) fn em(self) -> f64 {
+        self.em
     }
 }
 
@@ -704,20 +754,20 @@ pub(crate) fn margin_part(root: &Element, lines: &HashMap<String, Lines>) -> Mar
 /// A tab stop: where it is, in twips from the margin, and how the text
 /// after the tab lines up with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stop {
-    pos: i64,
-    align: Align,
+pub(crate) struct Stop {
+    pub(crate) pos: i64,
+    pub(crate) align: Align,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Align {
+pub(crate) enum Align {
     Left,
     Center,
     Right,
 }
 
 /// `tabs`' stops set onto `stops`, and those it clears taken off.
-fn apply_tabs(stops: &mut Vec<Stop>, tabs: Option<&Element>) {
+pub(crate) fn apply_tabs(stops: &mut Vec<Stop>, tabs: Option<&Element>) {
     for tab in tabs.into_iter().flat_map(Element::elements).filter(|t| t.name == "tab") {
         let Some(pos) = tab.attr("pos").and_then(|p| p.parse::<i64>().ok()) else { continue };
         stops.retain(|stop| stop.pos != pos);
@@ -793,7 +843,32 @@ impl Segment {
     }
 }
 
-fn signed_cm(twips: i64) -> String {
+/// The template's `tab` function: a tab in the middle of a line, as Word
+/// lays it out. Typst has no tab stops, so it measures where it stands and
+/// fills the line up to the next stop past that (from the left margin),
+/// else to the next default stop, `step` twips apart.
+fn tab_function(step: u64) -> String {
+    format!(
+        "// A tab: the space up to the next of `stops` (from the left margin),\n\
+         // else up to the next multiple of `step`, at most to the right margin.\n\
+         #let tab(..stops, step: {}) = context {{\n  \
+           let side(name) = {{\n    \
+             let margin = page.margin\n    \
+             let side = if type(margin) == dictionary {{ margin.at(name, default: margin.at(\"x\", default: margin.at(\"rest\", default: 2.5cm))) }} else if margin == auto {{ 2.5cm }} else {{ margin }}\n    \
+             if type(side) == relative {{ side.length.to-absolute() + side.ratio * page.width }} else {{ side.to-absolute() }}\n  \
+           }}\n  \
+           let left = side(\"left\")\n  \
+           let x = here().position().x - left\n  \
+           let next = stops.pos().map(s => s.to-absolute()).find(s => s > x + 0.01pt)\n  \
+           let step = step.to-absolute()\n  \
+           let to = if next == none {{ (calc.floor(x / step) + 1) * step }} else {{ next }}\n  \
+           h(calc.max(0pt, calc.min(to, page.width - left - side(\"right\")) - x))\n\
+         }}\n\n",
+        cm(step.max(1))
+    )
+}
+
+pub(crate) fn signed_cm(twips: i64) -> String {
     let cm = cm(twips.unsigned_abs());
     if twips < 0 { format!("-{cm}") } else { cm }
 }
@@ -1111,9 +1186,12 @@ pub(crate) fn source(
 
     let mut out = String::from(
         "// The look of the imported Word document: its page, text, heading and\n\
-         // caption styles. Edit freely; the document uses it through `#show: template`.\n\n\
-         #let template(body) = {\n",
+         // caption styles. Edit freely; the document uses it through `#show: template`.\n\n",
     );
+    if let Some(step) = sheet.tabs {
+        out.push_str(&tab_function(step));
+    }
+    out.push_str("#let template(body) = {\n");
     for rule in rules {
         out.push_str("  ");
         out.push_str(&rule);
@@ -1200,7 +1278,7 @@ fn typst_str(s: &str) -> String {
 }
 
 /// A number with at most two decimals, without trailing zeros.
-fn decimal(value: f64) -> String {
+pub(crate) fn decimal(value: f64) -> String {
     let text = format!("{value:.2}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }

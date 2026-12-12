@@ -17,8 +17,10 @@ use crate::inline::{Inlines, link, plain};
 use crate::markdown::list;
 use crate::table::{Cell, markup, table, table_source};
 use crate::xml::{Element, parse};
-use template::{Lines, Margin, Page, Sheet};
+use tables::CellMargins;
+use template::{Align, Lines, Margin, Page, Sheet, Stop};
 
+mod tables;
 mod template;
 use crate::{ConvertError, Converted, File, left_out};
 
@@ -27,6 +29,8 @@ const MAX_PART_BYTES: u64 = 64 * 1024 * 1024;
 /// EMUs (English Metric Units) per twip: sizes in `sectPr` are twips,
 /// drawing sizes EMUs.
 const EMU_PER_TWIP: u64 = 635;
+/// The share of a taller line's extra height above its baseline.
+const ABOVE: f64 = 0.8;
 
 /// Converts the `.docx` in `bytes`.
 pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
@@ -50,6 +54,8 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
     let styles = styles_xml.as_ref().map_or_default(Styles::read);
     let numbering = numbering_xml.as_ref().map_or_default(Numbering::read);
     let mut ctx = Context::new(rels, styles, numbering, text_width(body), pages, lines, sheet.indents());
+    ctx.tab_stops = sheet.tab_stops();
+    ctx.table_margins = sheet.table_margins();
     if let Some(settings) = read_xml(&mut zip, "word/settings.xml")? {
         if let Some(step) = settings.child("defaultTabStop").and_then(|s| s.attr("val")?.parse::<u64>().ok()) {
             ctx.default_tab = step;
@@ -58,6 +64,7 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
     }
     let blocks = ctx.body(body);
     sheet.text_language = ctx.text_language().map(String::from);
+    sheet.tabs = ctx.tabs.then_some(ctx.default_tab);
 
     let heading_numbers = ctx
         .numbered_headings
@@ -84,7 +91,9 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
         left_out(ctx.missing_images, "missing image", "missing images"),
         margin_text.then(|| "header and footer text left out (page numbers kept)".to_string()),
     ];
-    let template = serde_json::json!({ "package": TEMPLATE_FILE, "items": [], "name": "template", "args": [] });
+    // The template's `tab` comes in beside it when a line uses one.
+    let items: Vec<&str> = if ctx.tabs { vec!["template", "tab"] } else { Vec::new() };
+    let template = serde_json::json!({ "package": TEMPLATE_FILE, "items": items, "name": "template", "args": [] });
     Ok(Converted {
         title,
         doc: Node::new(kind::DOC).attr("template", template).with(blocks),
@@ -233,7 +242,7 @@ enum Role {
 
 /// Line and paragraph spacing a paragraph sets itself, in tenths of a
 /// point (whole numbers, so neighbours compare equal).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct ParSet {
     /// Each only when it differs from the paragraph's style.
     leading: Option<u32>,
@@ -248,19 +257,29 @@ struct ParSet {
     /// neighbour of that style, as `#block(above: .., below: ..)`.
     above: Option<u32>,
     below: Option<u32>,
+    /// Room a line taller than its text (a big paragraph mark) takes above
+    /// and below it, in decipoints, as `#block(inset: ..)`: unlike the
+    /// spacing it counts next to a `#v`.
+    taller: Option<(u32, u32)>,
 }
 
 impl ParSet {
     fn is_empty(self) -> bool {
-        self.leading.is_none() && self.spacing.is_none() && self.indent.is_none() && self.above.is_none() && self.below.is_none()
+        self.leading.is_none()
+            && self.spacing.is_none()
+            && self.indent.is_none()
+            && self.above.is_none()
+            && self.below.is_none()
+            && self.taller.is_none()
     }
 
-    /// `#block`'s `above` and `below` arguments, those that are set.
+    /// `#block`'s `above`, `below` and `inset` arguments, those that are set.
     fn block_args(self) -> serde_json::Value {
         let pt = |decipoints: u32| template::points(f64::from(decipoints) / 10.0);
-        [("above", self.above), ("below", self.below)]
+        let inset = self.taller.map(|(top, bottom)| format!("(top: {}, bottom: {})", pt(top), pt(bottom)));
+        [("above", self.above.map(pt)), ("below", self.below.map(pt)), ("inset", inset)]
             .into_iter()
-            .filter_map(|(name, value)| Some(serde_json::json!({ "name": name, "value": pt(value?) })))
+            .filter_map(|(name, value)| Some(serde_json::json!({ "name": name, "value": value? })))
             .collect()
     }
 }
@@ -556,12 +575,27 @@ fn place(out: &mut Vec<Node>, role: Option<Role>, last: Option<Role>, blocks: Ve
             }
         }
         Some(laid_out) => match (laid_out.wrapper(), out.last_mut()) {
-            (Some(_), Some(previous)) if last == role => previous.content.extend(blocks),
-            (Some((name, args, set)), _) => out.push(wrapped(name, args, set, blocks)),
+            (Some((name, _, set)), Some(previous)) if last == role && around(name, set).is_none() => previous.content.extend(blocks),
+            (Some((name, args, set)), _) => {
+                let node = wrapped(name, args, set, blocks);
+                out.push(match around(name, set) {
+                    Some(args) => Node::new(kind::FUNCTION_BLOCK).attr("name", "block").attr("args", args).attr("hasBody", true).with(vec![node]),
+                    None => node,
+                });
+            }
             (None, _) => out.extend(blocks),
         },
         None => out.extend(blocks),
     }
+}
+
+/// The `#block(inset: ..)` around a paragraph wrapped in `name` whose line
+/// is taller than its text, when `name` can't take it (`align`, `pad`).
+/// (Their own space above and below stays out: LibreOffice's render of a
+/// centred cover matched without it.)
+fn around(name: &str, set: Option<ParSet>) -> Option<serde_json::Value> {
+    let taller = set?.taller?;
+    (name != "block").then(|| ParSet { taller: Some(taller), ..ParSet::default() }.block_args())
 }
 
 /// Paragraph spacing set inside a wrapper around one paragraph changes
@@ -622,14 +656,15 @@ fn without_spacing(source: &str) -> Option<String> {
 /// `#name(args)[..]` around `blocks`, kept editable; spacing a paragraph
 /// sets itself becomes a `set par` at its start.
 fn wrapped(name: &str, args: serde_json::Value, set: Option<ParSet>, blocks: Vec<Node>) -> Node {
-    let set = set.map(|set| {
+    let set = set.and_then(|set| {
         let pt = |decipoints: u32| template::points(f64::from(decipoints) / 10.0);
         let mut args: Vec<String> = [("leading", set.leading), ("spacing", set.spacing)]
             .into_iter()
             .filter_map(|(name, value)| Some(format!("{name}: {}", pt(value?))))
             .collect();
         args.extend(set.indent.map(template::indent_args));
-        Node::new(kind::RAW_TYPST).attr("source", format!("#set par({})", args.join(", ")))
+        // Only space above and below (the block's own arguments) sets nothing.
+        (!args.is_empty()).then(|| Node::new(kind::RAW_TYPST).attr("source", format!("#set par({})", args.join(", "))))
     });
     Node::new(kind::FUNCTION_BLOCK)
         .attr("name", name)
@@ -647,6 +682,9 @@ struct Caption {
     text: Vec<Node>,
     /// The paragraph as written, for when nothing can be paired with it.
     original: Vec<Node>,
+    /// What came between the number and the text (`": "`, `" "`), with
+    /// spaces as one.
+    separator: String,
 }
 
 /// State while walking the document.
@@ -692,6 +730,14 @@ struct Context {
     para_indent: i32,
     /// Characters of text per language its runs set (`""` for none).
     languages: HashMap<String, usize>,
+    /// Each paragraph style's tab stops (`""` for none).
+    tab_stops: HashMap<String, Vec<Stop>>,
+    /// The tab stops of the paragraph being read.
+    para_stops: Vec<Stop>,
+    /// Whether a tab in the middle of a line used the template's `tab`.
+    tabs: bool,
+    /// Each table style's cell margins (`""` for the default one).
+    table_margins: HashMap<String, CellMargins>,
 }
 
 /// A field (`w:fldChar` begin, instruction, separate, result, end).
@@ -723,6 +769,10 @@ impl Context {
     ) -> Self {
         Self {
             indents,
+            tab_stops: HashMap::new(),
+            para_stops: Vec::new(),
+            tabs: false,
+            table_margins: HashMap::new(),
             para_indent: 0,
             languages: HashMap::new(),
             pages,
@@ -981,6 +1031,8 @@ impl Context {
         let numbering = ppr.and_then(num_pr).or(style_num).filter(|(id, _)| id != "0");
 
         self.para_indent = if self.cells > 0 { 0 } else { self.indent(style, ppr).max(0) };
+        self.para_stops = self.tab_stops.get(style.unwrap_or_default()).or_else(|| self.tab_stops.get("")).cloned().unwrap_or_default();
+        template::apply_tabs(&mut self.para_stops, ppr.and_then(|p| p.child("tabs")));
         let mut para = Para::default();
         let was_hidden = self.hidden();
         self.runs(p, &[], &mut para);
@@ -989,8 +1041,9 @@ impl Context {
             return Piece::Blank(self.blank(style, ppr));
         }
         if let Some((name, text)) = para.caption.take() {
+            let separator = std::mem::take(&mut para.separator);
             let original = para.finish(None);
-            return Piece::Caption(Caption { name, text: text.finish(), original });
+            return Piece::Caption(Caption { name, text: text.finish(), original, separator });
         }
         match role {
             Some(Role::Code) => {
@@ -1025,7 +1078,8 @@ impl Context {
                     Some((id, level)) => Piece::Item(id, level, blocks),
                     None if role.is_none() && !breaks => {
                         let picture = blocks.iter().any(|b| b.kind == kind::IMAGE);
-                        Piece::Blocks(Some(self.layout(style, ppr, tabs, picture)), blocks)
+                        let taller = self.taller(style, ppr, p);
+                        Piece::Blocks(Some(self.layout(style, ppr, tabs, picture, taller)), blocks)
                     },
                     None => Piece::Blocks(role, blocks),
                 }
@@ -1039,6 +1093,16 @@ impl Context {
         self.style_lines(style).with(ppr.and_then(|p| p.child("spacing"))).height()
     }
 
+    /// How much taller than its text the paragraph's line is, in points:
+    /// Word makes the line as tall as the paragraph mark's size (a cover
+    /// title's 24pt mark under 11pt placeholder text).
+    fn taller(&self, style: Option<&str>, ppr: Option<&Element>, p: &Element) -> f64 {
+        let lines = self.style_lines(style);
+        let Some(mark) = tables::size(ppr.and_then(|p| p.child("rPr"))) else { return 0.0 };
+        let text = tables::run_sizes(p).into_iter().map(|size| size.unwrap_or(lines.size())).fold(0.0, f64::max);
+        if text == 0.0 { 0.0 } else { (mark - text).max(0.0) * lines.em() }
+    }
+
     fn style_lines(&self, style: Option<&str>) -> Lines {
         self.lines.get(style.unwrap_or_default()).or_else(|| self.lines.get("")).copied().unwrap_or_default()
     }
@@ -1047,8 +1111,9 @@ impl Context {
     /// tabs give it, its line and paragraph spacing and its left indent.
     /// An indented paragraph holding a `picture` is padded: a picture isn't
     /// a paragraph, so the template's indent doesn't reach it (a captioned
-    /// one leaves for its figure).
-    fn layout(&self, style: Option<&str>, ppr: Option<&Element>, tabs: u8, picture: bool) -> Role {
+    /// one leaves for its figure). A line `extra` points taller (its
+    /// paragraph mark's size) takes more space above and below.
+    fn layout(&self, style: Option<&str>, ppr: Option<&Element>, tabs: u8, picture: bool, extra: f64) -> Role {
         let lines = self.style_lines(style);
         let own = lines.with(ppr.and_then(|p| p.child("spacing")));
         let decipoints = |pt: f64| {
@@ -1064,6 +1129,7 @@ impl Context {
             indent: Some(indent),
             above: changed(own.before(), lines.before()).map(|_| decipoints(own.before() + lines.after() + own.leading())),
             below: changed(own.after(), lines.after()).map(|_| decipoints(own.after() + lines.before() + own.leading())),
+            taller: (extra > 0.0).then(|| (decipoints(extra * ABOVE), decipoints(extra * (1.0 - ABOVE)))),
         };
         let align = match ppr.and_then(|p| p.child("jc")).and_then(|j| j.attr("val")) {
             Some("center") => Some("center"),
@@ -1229,7 +1295,14 @@ impl Context {
                 }
                 // Tabs before any text push the paragraph to a tab stop.
                 "tab" if para.inlines.is_blank() && para.blocks.is_empty() && para.caption.is_none() => para.leading_tabs = para.leading_tabs.saturating_add(1),
-                "tab" => para.text(" ", &marks),
+                // In a caption or a table cell, where stops mean little, a
+                // space.
+                "tab" if self.cells > 0 || para.caption.is_some() => para.text(" ", &marks),
+                "tab" => {
+                    let call = tab_call(&self.para_stops);
+                    self.tabs |= call.starts_with("#tab(");
+                    para.raw_inline(&call);
+                }
                 "noBreakHyphen" => para.text("\u{2011}", &marks),
                 "softHyphen" => para.text("\u{ad}", &marks),
                 "br" | "cr" => match child.attr("type") {
@@ -1348,7 +1421,18 @@ impl Context {
             rows.push(cells);
         }
         self.cells -= 1;
-        table(&rows, header)
+        let normal = self.style_lines(None);
+        let body = tables::Body { size: normal.size(), leading: normal.leading() / normal.size().max(1.0) };
+        let look = tables::look(tbl, &self.table_margins, body);
+        let table = table(&rows, header, &look.columns, &look.args)?;
+        // Its text size and indent go around it, so it stays a table.
+        let size = look.size.map(|size| Node::new(kind::RAW_TYPST).attr("source", format!("#set text(size: {})", template::points(size))));
+        let (name, args) = match (tables::place(&look), &size) {
+            (Some(place), _) => place,
+            (None, Some(_)) => ("block", serde_json::json!([])),
+            (None, None) => return Some(table),
+        };
+        Some(Node::new(kind::FUNCTION_BLOCK).attr("name", name).attr("args", args).attr("hasBody", true).with(size.into_iter().chain([table]).collect()))
     }
 }
 
@@ -1449,6 +1533,8 @@ struct Para {
     /// Right after a caption's number: the separator (`: `) is dropped from
     /// the caption text.
     after_number: bool,
+    /// What [`Para::after_number`] dropped.
+    separator: String,
     /// Inside a caption's number: kept in the paragraph, not the caption.
     in_number: bool,
     /// Tabs before any text.
@@ -1465,12 +1551,24 @@ impl Para {
             let text = if self.after_number {
                 let rest = text.trim_start_matches(|c: char| c.is_whitespace() || ":.-–—".contains(c));
                 self.after_number = rest.is_empty();
+                for c in text[..text.len() - rest.len()].chars() {
+                    if !c.is_whitespace() {
+                        self.separator.push(c);
+                    } else if !self.separator.ends_with(' ') {
+                        self.separator.push(' ');
+                    }
+                }
                 rest
             } else {
                 text
             };
             caption.text(text, marks);
         }
+    }
+
+    /// Appends inline Typst code (not in a caption's text).
+    fn raw_inline(&mut self, source: &str) {
+        self.inlines.raw(source);
     }
 
     fn hard_break(&mut self) {
@@ -1511,6 +1609,8 @@ impl Para {
 
     /// The paragraph's blocks; the text is a heading of `heading` level.
     fn finish(mut self, heading: Option<u8>) -> Vec<Node> {
+        // A tab at the end of a line moves nothing after it.
+        self.inlines.trim_trailing_raw();
         if !self.inlines.is_blank() {
             let content = self.inlines.finish();
             self.blocks.push(match heading {
@@ -1592,9 +1692,26 @@ fn append_code(code: &mut Node, text: &str) {
     }
 }
 
+/// A tab in the middle of a line, as Typst: up to the right margin when
+/// every stop lines text up on its right (`Name⇥Page`), else the
+/// template's `tab` to the stops (each as if it lined text up on its left).
+fn tab_call(stops: &[Stop]) -> String {
+    if !stops.is_empty() && stops.iter().all(|stop| stop.align == Align::Right) {
+        return "#h(1fr)".into();
+    }
+    let at: Vec<String> = stops.iter().map(|stop| template::signed_cm(stop.pos)).collect();
+    format!("#tab({})", at.join(", "))
+}
+
 /// Whether `node` can be a figure's body: an image or a table.
 fn is_figure_body(node: &Node) -> bool {
-    node.kind == kind::IMAGE || table_source(node).is_some()
+    node.kind == kind::IMAGE || holds_table(node)
+}
+
+/// Whether `node` is a table, or a table in what sizes or places it.
+fn holds_table(node: &Node) -> bool {
+    table_source(node).is_some()
+        || (node.kind == kind::FUNCTION_BLOCK && node.content.last().is_some_and(|last| table_source(last).is_some()))
 }
 
 /// A picture padded to its paragraph's indent becomes the bare picture,
@@ -1636,26 +1753,42 @@ fn settle(out: &mut Vec<Node>, caption: Caption) {
     }
 }
 
-/// `#figure(..)` of an image or table with its caption, above it when
-/// `top`. `None` when `body` is neither.
+/// `#figure(..)[..]` around an image or table with its caption, above it
+/// when `top`: the body stays a block of its own. `None` when `body` is
+/// neither.
 fn figure(caption: &Caption, body: &Node, top: bool) -> Option<Node> {
-    let (code, natural) = if body.kind == kind::IMAGE {
-        (markup(std::slice::from_ref(body)), "image")
-    } else {
-        (table_source(body)?, "table")
+    let natural = match body.kind.as_str() {
+        kind::IMAGE => "image",
+        _ if holds_table(body) => "table",
+        _ => return None,
     };
-    let mut args = vec![code.strip_prefix('#').unwrap_or(&code).to_string()];
+    let arg = |name: &str, value: String| serde_json::json!({ "name": name, "value": value });
+    let mut args = Vec::new();
     let kind = figure_kind(&caption.name);
     if kind != natural {
-        args.push(format!("kind: {kind}"));
+        args.push(arg("kind", kind));
     }
     // Word's label as written: Typst would translate "Figure" into the
     // text's language.
-    args.push(format!("supplement: [{}]", sequence_name(&caption.name)));
+    args.push(arg("supplement", format!("[{}]", sequence_name(&caption.name))));
     let text = markup(&[Node::new(kind::PARAGRAPH).with(caption.text.clone())]);
-    args.push(if top { format!("caption: figure.caption(position: top)[{text}]") } else { format!("caption: [{text}]") });
-    let source = format!("#figure(\n  {},\n)", args.join(",\n  "));
-    Some(Node::new(kind::RAW_TYPST).attr("source", source))
+    let mut options = Vec::new();
+    if top {
+        options.push("position: top".to_string());
+    }
+    // Typst's own is `": "`. (A `-` first would start a list.)
+    if caption.separator != ": " {
+        options.push(format!("separator: [{}]", caption.separator.replace('-', "\\-")));
+    }
+    let caption = if options.is_empty() { format!("[{text}]") } else { format!("figure.caption({})[{text}]", options.join(", ")) };
+    args.push(arg("caption", caption));
+    Some(
+        Node::new(kind::FUNCTION_BLOCK)
+            .attr("name", "figure")
+            .attr("args", serde_json::Value::Array(args))
+            .attr("hasBody", true)
+            .with(vec![body.clone()]),
+    )
 }
 
 /// A caption sequence's name, safe to write as Typst markup and as a
@@ -1791,7 +1924,7 @@ mod tests {
     #[test]
     fn a_caption_below_an_image_should_make_a_figure() {
         let body = format!("{}{}", image_paragraph(), caption("Figure", "A cat"));
-        assert_eq!(typst("", &body), "#figure(\n  image(\"media/a.png\"),\n  supplement: [Figure],\n  caption: [A cat],\n)\n");
+        assert_eq!(typst("", &body), "#figure(supplement: [Figure], caption: [A cat])[\n  #image(\"media/a.png\")\n]\n");
     }
 
     #[test]
@@ -1800,14 +1933,14 @@ mod tests {
         let body = format!("{}<w:p/>{table}", caption("Table", "Sizes"));
         assert_eq!(
             typst("", &body),
-            "#figure(\n  table(\n  columns: 1,\n  [x],\n),\n  supplement: [Table],\n  caption: figure.caption(position: top)[Sizes],\n)\n"
+            "#figure(supplement: [Table], caption: figure.caption(position: top)[Sizes])[\n  #table(\n    columns: 1,\n    inset: (x: 5.4pt, y: 0pt),\n    [x],\n  )\n]\n"
         );
     }
 
     #[test]
     fn a_caption_of_another_sequence_should_get_its_own_kind() {
         let body = format!("{}{}", image_paragraph(), caption("Picture", "A dog"));
-        assert!(typst("", &body).contains("  kind: \"picture\",\n  supplement: [Picture],\n"));
+        assert!(typst("", &body).starts_with("#figure(kind: \"picture\", supplement: [Picture], "));
     }
 
     #[test]
@@ -2053,6 +2186,53 @@ mod tests {
     fn a_captioned_picture_in_an_indented_paragraph_should_be_a_figure() {
         let body = format!("{}{}{}", body_para("", "Most of the text"), picture_in("Body"), caption("Figure", "A cat"));
         let typ = typst_with_lines(INDENTED_BODY, &body);
-        assert!(typ.contains("#figure(\n  image(\"media/a.png\", width: 51%)"), "{typ}");
+        assert!(typ.contains("[\n  #image(\"media/a.png\", width: 51%)\n]"), "{typ}");
+    }
+
+    #[test]
+    fn a_caption_with_words_own_separator_should_keep_it() {
+        let caption = caption("Figure", "A cat").replace(": A cat", " A cat");
+        let typ = typst("", &format!("{}{caption}", image_paragraph()));
+        assert!(typ.starts_with("#figure(supplement: [Figure], caption: figure.caption(separator: [ ])[A cat])"), "{typ}");
+    }
+
+    #[test]
+    fn a_captioned_table_should_open_again_as_a_table_in_its_figure() {
+        let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let typ = typst("", &format!("{}{table}", caption("Table", "Sizes")));
+        let doc = mycel_doc_model::from_typst(&typ);
+        let figure = &doc.content[0];
+        assert_eq!((figure.kind.as_str(), figure.str_attr("name")), (kind::FUNCTION_BLOCK, Some("figure")));
+        assert_eq!(figure.content[0].kind, kind::TABLE);
+    }
+
+    #[test]
+    fn a_tab_in_a_line_should_move_to_the_paragraphs_stops() {
+        let body = r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1134"/></w:tabs></w:pPr>
+            <w:r><w:t>Year</w:t></w:r><w:r><w:tab/><w:t>2026</w:t></w:r></w:p>"#;
+        assert_eq!(typst("", body), "Year#tab(2cm)2026\n");
+    }
+
+    #[test]
+    fn a_tab_to_a_right_stop_should_push_the_rest_to_the_margin() {
+        let body = r#"<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="9000"/></w:tabs></w:pPr>
+            <w:r><w:t>Name</w:t></w:r><w:r><w:tab/><w:t>Page</w:t></w:r></w:p>"#;
+        assert_eq!(typst("", body), "Name#h(1fr)Page\n");
+    }
+
+    #[test]
+    fn a_paragraph_mark_bigger_than_its_text_should_make_the_line_taller() {
+        let body = r#"<w:p><w:pPr><w:rPr><w:sz w:val="48"/></w:rPr></w:pPr><w:r><w:t>Thesis title</w:t></w:r></w:p><w:p><w:r><w:t>Name</w:t></w:r></w:p>"#;
+        // 24pt over the default 10pt text: 14pt × 1.2 more line, 80% above.
+        assert_eq!(typst("", body), "#block(inset: (top: 13.4pt, bottom: 3.4pt))[\n  Thesis title\n]\n\nName\n");
+    }
+
+    #[test]
+    fn a_table_pulled_into_the_margin_should_be_padded_with_its_text_size() {
+        let table = r#"<w:tbl><w:tblPr><w:tblInd w:w="-567" w:type="dxa"/></w:tblPr>
+            <w:tr><w:tc><w:p><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>x</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+        let typ = typst("", table);
+        assert!(typ.starts_with("#pad(left: -1cm)[\n  #set text(size: 9pt)\n\n  #table("), "{typ}");
+        assert_eq!(mycel_doc_model::from_typst(&typ).content[0].content.last().map(|n| n.kind.as_str()), Some(kind::TABLE));
     }
 }
