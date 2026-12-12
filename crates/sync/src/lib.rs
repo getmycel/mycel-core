@@ -10,8 +10,9 @@
 //!
 //! - Each install has a [`DeviceKey`] (Ed25519). Its public half is the
 //!   [`AuthorId`].
-//! - A workspace's id is derived from its creator's key
-//!   ([`WorkspaceId::from_creator`]), so it proves where it came from.
+//! - A workspace's id is derived from its creator's key and a random
+//!   [`WorkspaceNonce`] ([`WorkspaceId::new`]), so it proves where it came
+//!   from.
 //! - Every edit is an [`Entry`]: a fixed-size signed [`Header`] plus a payload
 //!   (a Yjs update, or ciphertext). An author's entries for one document form
 //!   a hash chain, numbered from 1 (`seq`), each naming the previous entry's
@@ -43,11 +44,14 @@ mod snapshot;
 mod store;
 mod vector;
 
-pub use auth::{ANSWER_LEN, AuthError, Challenge, PROOF_LEN, Proof, answer_challenge, read_answer};
+pub use auth::{
+    ANSWER_LEN, Answer, AuthError, CREATOR_ANSWER_LEN, Challenge, PROOF_LEN, Proof,
+    answer_challenge, read_answer,
+};
 pub use entry::{
     Entry, EntryError, FORMAT_V1, HEADER_LEN, Header, MAX_PAYLOAD_LEN, PayloadKind, SIGNATURE_LEN,
 };
-pub use id::{AuthorId, DocId, EntryId, WorkspaceId};
+pub use id::{AuthorId, DocId, EntryId, ParseIdError, WorkspaceId, WorkspaceNonce};
 pub use key::DeviceKey;
 pub use log::{Accepted, DocLog, Missing, Rejected, SnapshotOutcome};
 pub use message::{

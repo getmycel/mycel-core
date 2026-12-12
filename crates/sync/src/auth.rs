@@ -12,9 +12,14 @@
 //! A server and a connecting client use three binary messages:
 //!
 //! 1. server → client: a 32-byte challenge;
-//! 2. client → server: [`answer_challenge`]'s [`ANSWER_LEN`] bytes (its proof,
-//!    then its own challenge), which the server reads with [`read_answer`];
+//! 2. client → server: [`answer_challenge`]'s bytes (its proof, its own
+//!    challenge, and, when it created the workspace, its [`WorkspaceNonce`]),
+//!    which the server reads with [`read_answer`];
 //! 3. server → client: the server's [`Proof`] of the client's challenge.
+//!
+//! The nonce lets a server that doesn't hold the workspace yet create it for
+//! its creator and nobody else: [`Answer::created`] is true only when the
+//! proven key and the nonce derive the workspace id.
 //!
 //! Challenges are fresh per connection, so a proof can't be replayed on
 //! another one. The handshake doesn't bind to the transport, so run it over a
@@ -22,7 +27,7 @@
 
 use thiserror::Error;
 
-use crate::{AuthorId, DeviceKey, WorkspaceId};
+use crate::{AuthorId, DeviceKey, WorkspaceId, WorkspaceNonce};
 
 /// Length of an encoded [`Proof`].
 pub const PROOF_LEN: usize = 32 + 64;
@@ -43,6 +48,21 @@ pub struct Proof {
 /// Length of a client's answer: its proof, then its own challenge.
 pub const ANSWER_LEN: usize = PROOF_LEN + 32;
 
+/// Length of a creator's answer: [`ANSWER_LEN`] bytes, then its
+/// [`WorkspaceNonce`].
+pub const CREATOR_ANSWER_LEN: usize = ANSWER_LEN + WorkspaceNonce::LEN;
+
+/// A client's answer, as the server reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The key the client proved.
+    pub author: AuthorId,
+    /// The challenge the client wants the server to sign.
+    pub challenge: Challenge,
+    /// Whether the client proved it created the workspace.
+    pub created: bool,
+}
+
 /// Why a proof didn't verify.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AuthError {
@@ -52,6 +72,10 @@ pub enum AuthError {
     /// The signature doesn't verify for this workspace and challenge.
     #[error("proof doesn't verify")]
     BadSignature,
+    /// The client sent a nonce, but it and the client's key don't derive the
+    /// workspace id.
+    #[error("nonce doesn't derive the workspace id")]
+    NotCreator,
 }
 
 impl Proof {
@@ -113,7 +137,9 @@ impl Proof {
 }
 
 /// Client side of the handshake: proves `key` for the server's challenge
-/// (the bytes it received) and adds the client's own challenge `mine`.
+/// (the bytes it received) and adds the client's own challenge `mine`. A
+/// client that created the workspace passes its `nonce`, so a server that
+/// doesn't hold the workspace yet can create it.
 ///
 /// # Errors
 ///
@@ -123,37 +149,52 @@ pub fn answer_challenge(
     workspace: &WorkspaceId,
     server_challenge: &[u8],
     mine: &Challenge,
-) -> Result<[u8; ANSWER_LEN], AuthError> {
+    nonce: Option<&WorkspaceNonce>,
+) -> Result<Vec<u8>, AuthError> {
     let challenge = Challenge(
         server_challenge
             .try_into()
             .map_err(|_| AuthError::Length(server_challenge.len()))?,
     );
-    let mut out = [0; ANSWER_LEN];
-    out[..PROOF_LEN].copy_from_slice(&Proof::sign(key, workspace, &challenge).encode());
-    out[PROOF_LEN..].copy_from_slice(&mine.0);
+    let mut out = Vec::with_capacity(CREATOR_ANSWER_LEN);
+    out.extend_from_slice(&Proof::sign(key, workspace, &challenge).encode());
+    out.extend_from_slice(&mine.0);
+    if let Some(nonce) = nonce {
+        out.extend_from_slice(nonce.as_bytes());
+    }
     Ok(out)
 }
 
-/// Server side of the handshake: checks a client's answer to `sent`, and
-/// returns the client's key and the challenge it wants signed.
+/// Server side of the handshake: checks a client's answer to `sent`.
 ///
 /// # Errors
 ///
-/// [`AuthError::Length`] or [`AuthError::BadSignature`].
+/// [`AuthError::Length`], [`AuthError::BadSignature`], or
+/// [`AuthError::NotCreator`] when the client sent a nonce that doesn't derive
+/// `workspace` with its key.
 pub fn read_answer(
     workspace: &WorkspaceId,
     sent: &Challenge,
     answer: &[u8],
-) -> Result<(AuthorId, Challenge), AuthError> {
-    let answer: &[u8; ANSWER_LEN] = answer
-        .try_into()
-        .map_err(|_| AuthError::Length(answer.len()))?;
-    let (proof, theirs) = answer.split_at(PROOF_LEN);
+) -> Result<Answer, AuthError> {
+    if answer.len() != ANSWER_LEN && answer.len() != CREATOR_ANSWER_LEN {
+        return Err(AuthError::Length(answer.len()));
+    }
+    let (proof, rest) = answer.split_at(PROOF_LEN);
+    let (theirs, nonce) = rest.split_at(32);
     let author = Proof::decode(proof)?.verify(workspace, sent)?;
     let mut challenge = [0; 32];
     challenge.copy_from_slice(theirs);
-    Ok((author, Challenge(challenge)))
+    let created = match <[u8; WorkspaceNonce::LEN]>::try_from(nonce) {
+        Ok(nonce) if workspace.is_created_by(&author, &WorkspaceNonce::from_bytes(nonce)) => true,
+        Ok(_) => return Err(AuthError::NotCreator),
+        Err(_) => false,
+    };
+    Ok(Answer {
+        author,
+        challenge: Challenge(challenge),
+        created,
+    })
 }
 
 fn message(workspace: &WorkspaceId, challenge: &Challenge) -> Vec<u8> {
@@ -189,11 +230,18 @@ mod tests {
         let sent = Challenge([4; 32]);
         let mine = Challenge([5; 32]);
 
-        let answer = answer_challenge(&client, &workspace, &sent.0, &mine).unwrap();
-        let (author, theirs) = read_answer(&workspace, &sent, &answer).unwrap();
-        assert_eq!(author, client.author());
-        assert_eq!(theirs, mine);
-        let reply = Proof::sign(&server, &workspace, &theirs).encode();
+        let answer = answer_challenge(&client, &workspace, &sent.0, &mine, None).unwrap();
+        assert_eq!(answer.len(), ANSWER_LEN);
+        let read = read_answer(&workspace, &sent, &answer).unwrap();
+        assert_eq!(
+            read,
+            Answer {
+                author: client.author(),
+                challenge: mine,
+                created: false,
+            }
+        );
+        let reply = Proof::sign(&server, &workspace, &read.challenge).encode();
         let proven = Proof::decode(&reply).unwrap().verify(&workspace, &mine);
         assert_eq!(proven, Ok(server.author()));
 
@@ -202,8 +250,40 @@ mod tests {
             Err(AuthError::BadSignature)
         );
         assert_eq!(
-            answer_challenge(&client, &workspace, &[0; 5], &mine),
+            answer_challenge(&client, &workspace, &[0; 5], &mine, None),
             Err(AuthError::Length(5))
+        );
+        assert_eq!(
+            read_answer(&workspace, &sent, &answer[..100]),
+            Err(AuthError::Length(100))
+        );
+    }
+
+    #[test]
+    fn read_answer_should_report_creation_only_for_the_creators_nonce() {
+        let creator = DeviceKey::from_seed(&[1; 32]);
+        let other = DeviceKey::from_seed(&[2; 32]);
+        let nonce = WorkspaceNonce::from_bytes([6; 16]);
+        let workspace = WorkspaceId::new(&creator.author(), &nonce);
+        let sent = Challenge([4; 32]);
+        let mine = Challenge([5; 32]);
+
+        let answer = answer_challenge(&creator, &workspace, &sent.0, &mine, Some(&nonce)).unwrap();
+        assert_eq!(answer.len(), CREATOR_ANSWER_LEN);
+        assert!(read_answer(&workspace, &sent, &answer).unwrap().created);
+
+        let wrong = WorkspaceNonce::from_bytes([7; 16]);
+        let answer = answer_challenge(&creator, &workspace, &sent.0, &mine, Some(&wrong)).unwrap();
+        assert_eq!(
+            read_answer(&workspace, &sent, &answer),
+            Err(AuthError::NotCreator)
+        );
+
+        // Another key can't reuse the creator's nonce.
+        let answer = answer_challenge(&other, &workspace, &sent.0, &mine, Some(&nonce)).unwrap();
+        assert_eq!(
+            read_answer(&workspace, &sent, &answer),
+            Err(AuthError::NotCreator)
         );
     }
 

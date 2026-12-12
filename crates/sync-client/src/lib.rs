@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use futures_util::{SinkExt as _, StreamExt as _};
 use mycel_sync::{
     AuthorId, Awareness, Challenge, DeviceKey, DocId, Entry, Message, Proof, Rejected, Session,
-    SessionError, Snapshot, Store, WireError, WorkspaceId, answer_challenge,
+    SessionError, Snapshot, Store, WireError, WorkspaceId, WorkspaceNonce, answer_challenge,
 };
 use thiserror::Error;
 use tokio::net::TcpStream;
@@ -39,6 +39,10 @@ pub struct Config {
     pub key: DeviceKey,
     /// The workspace to sync.
     pub workspace: WorkspaceId,
+    /// The nonce this device made the workspace with, if it created it. Sent
+    /// in the handshake, so a server that doesn't hold the workspace yet can
+    /// create it.
+    pub creator_nonce: Option<WorkspaceNonce>,
     /// The newest document schema this app understands.
     pub schema: u32,
     /// The server's key, if the device already knows it. A server proving
@@ -175,10 +179,14 @@ pub async fn connect(config: &Config) -> Result<Connection, ClientError> {
     let mut mine = [0u8; 32];
     getrandom::fill(&mut mine).map_err(ClientError::Random)?;
     let mine = Challenge(mine);
-    let answer = answer_challenge(&config.key, &config.workspace, &challenge, &mine)?;
-    socket
-        .send(WsMessage::Binary(answer.to_vec().into()))
-        .await?;
+    let answer = answer_challenge(
+        &config.key,
+        &config.workspace,
+        &challenge,
+        &mine,
+        config.creator_nonce.as_ref(),
+    )?;
+    socket.send(WsMessage::Binary(answer.into())).await?;
     let proof = next_binary(&mut socket)
         .await?
         .ok_or(ClientError::Refused)?;
