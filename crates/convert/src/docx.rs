@@ -56,6 +56,8 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
     let mut ctx = Context::new(rels, styles, numbering, text_width(body), pages, lines, sheet.indents());
     ctx.tab_stops = sheet.tab_stops();
     ctx.table_margins = sheet.table_margins();
+    ctx.footnote_part = Notes::read(&mut zip, "footnotes")?;
+    ctx.endnote_part = Notes::read(&mut zip, "endnotes")?;
     if let Some(settings) = read_xml(&mut zip, "word/settings.xml")? {
         if let Some(step) = settings.child("defaultTabStop").and_then(|s| s.attr("val")?.parse::<u64>().ok()) {
             ctx.default_tab = step;
@@ -65,6 +67,7 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
     let blocks = ctx.body(body);
     sheet.text_language = ctx.text_language().map(String::from);
     sheet.tabs = ctx.tabs.then_some(ctx.default_tab);
+    sheet.footnotes = ctx.notes > 0;
 
     let heading_numbers = ctx
         .numbered_headings
@@ -87,7 +90,6 @@ pub(crate) fn convert(bytes: &[u8]) -> Result<Converted, ConvertError> {
     let notes = [
         left_out(ctx.footnotes, "footnote", "footnotes"),
         left_out(ctx.comments, "comment", "comments"),
-        left_out(ctx.text_boxes, "text box", "text boxes"),
         left_out(ctx.missing_images, "missing image", "missing images"),
         margin_text.then(|| "header and footer text left out (page numbers kept)".to_string()),
     ];
@@ -221,6 +223,30 @@ fn rels(root: &Element) -> HashMap<String, Rel> {
             Some((id.to_string(), Rel { target, external }))
         })
         .collect()
+}
+
+/// The footnotes or endnotes part: each note by its id, and the part's
+/// own relationships (a picture in a note is found through them).
+#[derive(Debug, Default)]
+struct Notes {
+    notes: HashMap<String, Element>,
+    rels: HashMap<String, Rel>,
+}
+
+impl Notes {
+    /// Reads `word/<name>.xml` (`footnotes`, `endnotes`) and its relationships;
+    /// empty when the document has none. Word's separator lines are notes
+    /// too, with a `w:type`: they are left out.
+    fn read(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Self, ConvertError> {
+        let Some(root) = read_xml(zip, &format!("word/{name}.xml"))? else { return Ok(Self::default()) };
+        let notes = root
+            .elements()
+            .filter(|note| note.attr("type").is_none_or(|t| t == "normal"))
+            .filter_map(|note| Some((note.attr("id")?.to_string(), note.clone())))
+            .collect();
+        let rels = read_xml(zip, &format!("word/_rels/{name}.xml.rels"))?.map_or_default(|r| rels(&r));
+        Ok(Self { notes, rels })
+    }
 }
 
 /// What a paragraph style turns a paragraph into.
@@ -701,7 +727,6 @@ struct Context {
     images: Vec<String>,
     footnotes: usize,
     comments: usize,
-    text_boxes: usize,
     missing_images: usize,
     /// Fields open at this point (`w:fldChar` begin … end), innermost last.
     /// They can span paragraphs: a table of contents does.
@@ -738,6 +763,11 @@ struct Context {
     tabs: bool,
     /// Each table style's cell margins (`""` for the default one).
     table_margins: HashMap<String, CellMargins>,
+    /// The footnotes and endnotes parts.
+    footnote_part: Notes,
+    endnote_part: Notes,
+    /// Notes brought over as `#footnote` (endnotes too: Typst has none).
+    notes: usize,
 }
 
 /// A field (`w:fldChar` begin, instruction, separate, result, end).
@@ -773,6 +803,9 @@ impl Context {
             para_stops: Vec::new(),
             tabs: false,
             table_margins: HashMap::new(),
+            footnote_part: Notes::default(),
+            endnote_part: Notes::default(),
+            notes: 0,
             para_indent: 0,
             languages: HashMap::new(),
             pages,
@@ -788,7 +821,6 @@ impl Context {
             images: Vec::new(),
             footnotes: 0,
             comments: 0,
-            text_boxes: 0,
             missing_images: 0,
             fields: Vec::new(),
             numbered_headings: false,
@@ -839,6 +871,13 @@ impl Context {
                 if let Some(source) = outline.filter(|_| !outer_hidden) {
                     para.block(Node::new(kind::RAW_TYPST).attr("source", source));
                 }
+            }
+            // Page numbers count in place of Word's last result (a stale
+            // page count on a cover or abstract).
+            Some(name @ ("PAGE" | "NUMPAGES" | "SECTIONPAGES")) if !outer_hidden => {
+                field.hide = true;
+                let counter = if name == "PAGE" { "counter(page).display()" } else { "counter(page).final().first()" };
+                para.raw_inline(&format!("#context {counter}"));
             }
             Some("SEQ") if !outer_hidden => {
                 let name = words.next().unwrap_or("Figure").trim_matches('"').to_string();
@@ -1313,15 +1352,15 @@ impl Context {
                 "drawing" => {
                     if let Some(image) = self.drawing(child) {
                         para.image(image);
-                    } else if child.find("txbx").is_some() {
-                        self.text_boxes += 1;
+                    } else if let Some(content) = child.find("txbxContent") {
+                        self.text_box(child, content, para);
                     }
                 }
                 "pict" | "object" => {
                     if let Some(image) = child.find("imagedata").and_then(|d| self.image(d.attr("id")?, None, None)) {
                         para.image(image);
-                    } else if child.find("txbxContent").is_some() {
-                        self.text_boxes += 1;
+                    } else if let Some(content) = child.find("txbxContent") {
+                        self.text_box(child, content, para);
                     }
                 }
                 "AlternateContent" => {
@@ -1331,14 +1370,68 @@ impl Context {
                         && let Some(image) = self.drawing(drawing)
                     {
                         para.image(image);
-                    } else if child.find("txbxContent").is_some() {
-                        self.text_boxes += 1;
+                    } else if let Some(content) = child.find("txbxContent") {
+                        self.text_box(child, content, para);
                     }
                 }
-                "footnoteReference" | "endnoteReference" => self.footnotes += 1,
+                "footnoteReference" | "endnoteReference" => match self.note(child) {
+                    Some(note) => para.raw_inline(&note),
+                    None => self.footnotes += 1,
+                },
                 _ => {}
             }
         }
+    }
+
+    /// `#footnote[..]` for a `w:footnoteReference` or `w:endnoteReference`
+    /// (Typst has no endnotes: they become footnotes). `None` when the note
+    /// isn't there or holds nothing.
+    fn note(&mut self, reference: &Element) -> Option<String> {
+        let id = reference.attr("id")?;
+        let part = if reference.name == "footnoteReference" { &self.footnote_part } else { &self.endnote_part };
+        let note = part.notes.get(id)?.clone();
+        let rels = std::mem::replace(&mut self.rels, part.rels.clone());
+        let blocks = self.inner_blocks(&note);
+        self.rels = rels;
+        let body = markup(&blocks);
+        if body.is_empty() {
+            return None;
+        }
+        self.notes += 1;
+        Some(format!("#footnote[{body}]"))
+    }
+
+    /// The blocks of something inside a paragraph (a note, a text box),
+    /// read like a table cell's (no wrappers, no empty paragraphs); the
+    /// paragraph it sits in goes on afterwards.
+    fn inner_blocks(&mut self, container: &Element) -> Vec<Node> {
+        let (indent, stops) = (self.para_indent, std::mem::take(&mut self.para_stops));
+        self.cells += 1;
+        let blocks = self.blocks(container);
+        self.cells -= 1;
+        (self.para_indent, self.para_stops) = (indent, stops);
+        blocks
+    }
+
+    /// A text box's text (`content`, its `w:txbxContent`), as a block after
+    /// its paragraph: Typst can't float it where Word does, but the words
+    /// stay. Framed when the `shape` has a line.
+    fn text_box(&mut self, shape: &Element, content: &Element, para: &mut Para) {
+        let blocks = self.inner_blocks(content);
+        if blocks.is_empty() {
+            return;
+        }
+        // DrawingML's `a:ln` (none when it holds `a:noFill`), or VML's
+        // `stroked`, which is on unless turned off.
+        let line = match shape.find("ln") {
+            Some(ln) => ln.child("noFill").is_none(),
+            None => shape.find("shape").or_else(|| shape.find("rect")).is_some_and(|s| s.attr("stroked").is_none_or(|v| !matches!(v, "f" | "false"))),
+        };
+        let mut args = vec![serde_json::json!({ "name": "inset", "value": "(x: 0.25cm, y: 0.13cm)" })];
+        if line {
+            args.push(serde_json::json!({ "name": "stroke", "value": "0.75pt" }));
+        }
+        para.boxes.push(Node::new(kind::FUNCTION_BLOCK).attr("name", "block").attr("args", serde_json::Value::Array(args)).attr("hasBody", true).with(blocks));
     }
 
     /// The image block of a `w:drawing`, if it holds a picture.
@@ -1537,6 +1630,8 @@ struct Para {
     separator: String,
     /// Inside a caption's number: kept in the paragraph, not the caption.
     in_number: bool,
+    /// Text boxes anchored in it, to follow its text.
+    boxes: Vec<Node>,
     /// Tabs before any text.
     leading_tabs: u8,
 }
@@ -1594,7 +1689,7 @@ impl Para {
 
     /// Nothing written in it: an empty line.
     fn is_empty(&self) -> bool {
-        self.inlines.is_blank() && self.blocks.is_empty() && !self.page_break && self.caption.is_none()
+        self.inlines.is_blank() && self.blocks.is_empty() && self.boxes.is_empty() && !self.page_break && self.caption.is_none()
     }
 
     /// A page break: before the text when none came yet (Word puts one at
@@ -1610,7 +1705,7 @@ impl Para {
     /// The paragraph's blocks; the text is a heading of `heading` level.
     fn finish(mut self, heading: Option<u8>) -> Vec<Node> {
         // A tab at the end of a line moves nothing after it.
-        self.inlines.trim_trailing_raw();
+        self.inlines.trim_trailing_raw(|source| source.starts_with("#tab(") || source == "#h(1fr)");
         if !self.inlines.is_blank() {
             let content = self.inlines.finish();
             self.blocks.push(match heading {
@@ -1618,6 +1713,7 @@ impl Para {
                 None => Node::new(kind::PARAGRAPH).with(content),
             });
         }
+        self.blocks.append(&mut self.boxes);
         if self.page_break {
             self.blocks.push(Node::new(kind::RAW_TYPST).attr("source", "#pagebreak(weak: true)"));
         }
@@ -2234,5 +2330,62 @@ mod tests {
         let typ = typst("", table);
         assert!(typ.starts_with("#pad(left: -1cm)[\n  #set text(size: 9pt)\n\n  #table("), "{typ}");
         assert_eq!(mycel_doc_model::from_typst(&typ).content[0].content.last().map(|n| n.kind.as_str()), Some(kind::TABLE));
+    }
+
+    /// `body` as Typst, with `notes` (`<w:footnote>`s) as the footnotes part.
+    fn typst_with_notes(body: &str, notes: &str) -> String {
+        let part = parse(&format!("<w:footnotes>{notes}</w:footnotes>")).expect("notes parse");
+        let body = parse(&format!("<w:body>{body}</w:body>")).expect("body parses");
+        let mut ctx = Context::new(HashMap::new(), Styles::default(), Numbering::default(), DEFAULT_TEXT_TWIPS * EMU_PER_TWIP, Vec::new(), HashMap::new(), HashMap::new());
+        let notes = part.elements().filter(|n| n.attr("type").is_none()).filter_map(|n| Some((n.attr("id")?.to_string(), n.clone()))).collect();
+        ctx.footnote_part = Notes { notes, rels: HashMap::new() };
+        to_typst(&Node::new(kind::DOC).with(ctx.body(&body))).expect("serializes").source
+    }
+
+    const NOTES: &str = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+        <w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> A </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>source</w:t></w:r><w:r><w:t>.</w:t></w:r></w:p></w:footnote>"#;
+
+    #[test]
+    fn a_footnote_reference_should_become_a_footnote_with_its_text() {
+        let body = r#"<w:p><w:r><w:t>Claim</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:t xml:space="preserve"> and more.</w:t></w:r></w:p>"#;
+        let typ = typst_with_notes(body, NOTES);
+        assert_eq!(typ, "Claim#footnote[A _source_.] and more.\n");
+        // It opens again as the same paragraph, the note as inline code.
+        assert_eq!(to_typst(&mycel_doc_model::from_typst(&typ)).expect("serializes").source, typ);
+    }
+
+    #[test]
+    fn a_footnote_at_the_end_of_a_paragraph_should_stay() {
+        let body = r#"<w:p><w:r><w:t>Claim.</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        assert_eq!(typst_with_notes(body, NOTES), "Claim.#footnote[A _source_.]\n");
+    }
+
+    #[test]
+    fn a_missing_footnote_should_be_counted_as_left_out() {
+        let body = r#"<w:p><w:r><w:t>Claim.</w:t></w:r><w:r><w:footnoteReference w:id="7"/></w:r></w:p>"#;
+        assert_eq!(typst_with_notes(body, NOTES), "Claim.\n");
+    }
+
+    #[test]
+    fn a_text_box_should_follow_its_paragraph_framed_by_its_line() {
+        let body = r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:wsp>
+            <wps:spPr><a:ln w="9525"><a:solidFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Boxed</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+            </wps:wsp></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>Boxed</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>
+            <w:r><w:t>after.</w:t></w:r></w:p>"#;
+        assert_eq!(typst("", body), "Before after.\n\n#block(inset: (x: 0.25cm, y: 0.13cm), stroke: 0.75pt)[\n  Boxed\n]\n");
+    }
+
+    #[test]
+    fn a_vml_text_box_without_a_line_should_be_unframed() {
+        let body = r#"<w:p><w:r><w:pict><v:shape stroked="f"><v:textbox><w:txbxContent><w:p><w:r><w:t>Side note</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#;
+        assert_eq!(typst("", body), "#block(inset: (x: 0.25cm, y: 0.13cm))[\n  Side note\n]\n");
+    }
+
+    #[test]
+    fn a_page_count_field_in_the_body_should_count_instead_of_its_stale_result() {
+        let body = r#"<w:p><w:r><w:t xml:space="preserve">Pages: </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>
+            <w:r><w:instrText> NUMPAGES \* Arabic </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>
+            <w:r><w:t>8</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+        assert_eq!(typst("", body), "Pages: #context counter(page).final().first()\n");
     }
 }
