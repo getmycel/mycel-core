@@ -1,0 +1,14 @@
+[package]
+name = "mycel-sync"
+description = "Mycel's peer-to-peer sync protocol: signed per-author entry logs, version vectors and messages"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+thiserror.workspace = true
+blake3 = "1.8"
+ed25519-dalek = { version = "3.0", default-features = false, features = ["fast", "zeroize"] }
+
+[lints]
+workspace = true

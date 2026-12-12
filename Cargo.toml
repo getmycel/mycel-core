@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/doc-model", "crates/convert", "crates/convert-wasm", "crates/typst-world", "crates/engine-wasm"]
+members = ["crates/doc-model", "crates/sync", "crates/convert", "crates/convert-wasm", "crates/typst-world", "crates/engine-wasm"]
 
 [workspace.package]
 version = "0.3.0"
