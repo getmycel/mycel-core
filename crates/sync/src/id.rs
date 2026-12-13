@@ -119,6 +119,23 @@ byte_id!(
     16
 );
 
+byte_id!(
+    /// A blob (an image, a font, any file a document refers to): the SHA-256
+    /// of its bytes, as stored. Content-addressed, so a blob never changes
+    /// and any node holding it can serve it.
+    BlobId,
+    32
+);
+
+impl BlobId {
+    /// The id of `data`.
+    #[must_use]
+    pub fn of(data: &[u8]) -> Self {
+        use sha2::Digest as _;
+        Self(sha2::Sha256::digest(data).into())
+    }
+}
+
 /// BLAKE3 context for [`WorkspaceId::new`]. Never change it: it would change
 /// every workspace id.
 const WORKSPACE_CONTEXT: &str = "mycel-sync 2026-12-12 workspace id";
@@ -158,6 +175,14 @@ mod tests {
         );
         assert!(a.is_created_by(&one, &nonce));
         assert!(!a.is_created_by(&AuthorId::from_bytes([2; 32]), &nonce));
+    }
+
+    #[test]
+    fn blob_id_should_be_the_sha256_of_the_bytes() {
+        assert_eq!(
+            BlobId::of(b"abc").to_string(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
