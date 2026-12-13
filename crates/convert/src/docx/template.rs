@@ -66,6 +66,9 @@ pub(crate) struct Sheet<'a> {
     /// The distance between default tab stops in twips, once a tab in the
     /// middle of a line needs the template's `tab` function.
     pub(crate) tabs: Option<u64>,
+    /// Whether the document has footnotes (their text takes Word's
+    /// "footnote text" size).
+    pub(crate) footnotes: bool,
 }
 
 impl<'a> Sheet<'a> {
@@ -1183,6 +1186,11 @@ pub(crate) fn source(
     }
     heading_rules(sheet, &normal, &spacing, levels, &mut rules);
     caption_rules(sheet, &mut rules);
+    if sheet.footnotes
+        && let Some(id) = sheet.id("footnote text")
+    {
+        rules.push(format!("show footnote.entry: set text(size: {})", points(sheet.text(Some(id)).size)));
+    }
 
     let mut out = String::from(
         "// The look of the imported Word document: its page, text, heading and\n\

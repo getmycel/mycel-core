@@ -31,11 +31,13 @@ impl Inlines {
         self.nodes.push(Node::new(kind::RAW_INLINE).attr("source", source));
     }
 
-    /// Drops the inline code at the end, and the spaces around it.
-    pub(crate) fn trim_trailing_raw(&mut self) {
+    /// Drops the inline code at the end that `drop` picks, and the spaces
+    /// around it.
+    pub(crate) fn trim_trailing_raw(&mut self, drop: impl Fn(&str) -> bool) {
         while let Some(last) = self.nodes.last() {
             let blank = last.kind == kind::TEXT && last.text.as_deref().is_none_or(|t| t.trim().is_empty());
-            if !blank && last.kind != kind::RAW_INLINE {
+            let dropped = last.kind == kind::RAW_INLINE && last.str_attr("source").is_some_and(&drop);
+            if !blank && !dropped {
                 break;
             }
             self.nodes.pop();
