@@ -59,7 +59,7 @@ pub struct Output {
     /// Presence from the peer.
     pub awareness: Vec<Awareness>,
     /// Blob messages ([`Message::BlobHave`], [`Message::BlobWant`],
-    /// [`Message::BlobPart`]), for the host's
+    /// [`Message::BlobPart`], [`Message::BlobUses`]), for the host's
     /// [`BlobTransfer`](crate::BlobTransfer).
     pub blobs: Vec<Message>,
 }
@@ -245,7 +245,10 @@ impl Session {
                     Err(rejected) => out.rejected.push(rejected),
                 }
             }
-            message @ (Message::BlobHave(_) | Message::BlobWant(_) | Message::BlobPart { .. }) => {
+            message @ (Message::BlobHave(_)
+            | Message::BlobWant(_)
+            | Message::BlobPart { .. }
+            | Message::BlobUses { .. }) => {
                 out.blobs.push(message);
             }
         }

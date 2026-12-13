@@ -14,6 +14,10 @@
 //! Which blobs to ask for is the host's choice: a server keeps every blob
 //! offered to it, a desktop only those its documents refer to. A node only
 //! takes parts of blobs it asked for.
+//!
+//! A device also declares which blobs its documents use
+//! ([`BlobTransfer::uses`], [`Message::BlobUses`]), so a server can drop the
+//! ones no member uses any more.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -24,6 +28,10 @@ use crate::{BlobId, MemoryStore, Message};
 /// The most ids one [`Message::BlobHave`] or [`Message::BlobWant`] carries,
 /// well inside a frame.
 pub const MAX_BLOB_IDS: usize = 64 * 1024;
+
+/// The most blobs one [`Message::BlobUses`] set names (256 Ki, 8 MiB of
+/// ids). A longer set is dropped, as if it was never sent.
+pub const MAX_BLOB_USES: usize = 256 * 1024;
 
 /// Where a node keeps blobs.
 pub trait BlobStore {
@@ -67,6 +75,10 @@ pub struct BlobOutput {
     /// bytes that don't hash to the id). They were dropped and are no longer
     /// asked for; ask again to retry.
     pub rejected: Vec<BlobId>,
+    /// The blobs the peer's documents use, when the peer finished declaring
+    /// them ([`Message::BlobUses`]). It replaces the set the peer declared
+    /// before.
+    pub uses: Option<BTreeSet<BlobId>>,
 }
 
 /// A blob being received.
@@ -85,12 +97,37 @@ pub struct BlobTransfer {
     asked: BTreeSet<BlobId>,
     /// Blobs partly received.
     receiving: BTreeMap<BlobId, Partial>,
+    /// The blob uses the peer is declaring.
+    declaring: BTreeSet<BlobId>,
+    /// Whether the set being declared grew over [`MAX_BLOB_USES`]: it's
+    /// dropped at its last message.
+    overflowed: bool,
 }
 
 impl BlobTransfer {
     /// A transfer with nothing asked for.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Messages declaring that this node's documents use `ids` and no other
+    /// blobs. Send the whole set each time: it replaces the one before.
+    pub fn uses(ids: &BTreeSet<BlobId>) -> Vec<Message> {
+        let ids: Vec<BlobId> = ids.iter().copied().collect();
+        if ids.is_empty() {
+            return vec![Message::BlobUses {
+                last: true,
+                ids: Vec::new(),
+            }];
+        }
+        let count = ids.len().div_ceil(MAX_BLOB_IDS);
+        ids.chunks(MAX_BLOB_IDS)
+            .enumerate()
+            .map(|(i, ids)| Message::BlobUses {
+                last: i + 1 == count,
+                ids: ids.to_vec(),
+            })
+            .collect()
     }
 
     /// Messages offering `ids` to the peer.
@@ -188,6 +225,21 @@ impl BlobTransfer {
                 offset,
                 data,
             } => self.receive(store, id, total, offset, &data, &mut out)?,
+            Message::BlobUses { last, ids } => {
+                if !self.overflowed {
+                    self.declaring.extend(ids);
+                    if self.declaring.len() > MAX_BLOB_USES {
+                        self.overflowed = true;
+                        self.declaring.clear();
+                    }
+                }
+                if last {
+                    let declared = std::mem::take(&mut self.declaring);
+                    if !std::mem::take(&mut self.overflowed) {
+                        out.uses = Some(declared);
+                    }
+                }
+            }
             _ => {}
         }
         Ok(out)
@@ -252,6 +304,59 @@ impl BlobStore for MemoryStore {
     fn put_blob(&mut self, id: &BlobId, data: &[u8]) -> Result<(), Infallible> {
         self.blobs.insert(*id, data.to_vec());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod uses_tests {
+    use super::*;
+    use crate::{AuthorId, WorkspaceId, WorkspaceNonce};
+
+    fn store() -> MemoryStore {
+        MemoryStore::new(WorkspaceId::new(
+            &AuthorId::from_bytes([1; 32]),
+            &WorkspaceNonce::from_bytes([2; 16]),
+        ))
+    }
+
+    fn ids(count: u32) -> BTreeSet<BlobId> {
+        (0..count).map(|i| BlobId::of(&i.to_be_bytes())).collect()
+    }
+
+    /// Feeds `messages` to `transfer`, and returns the sets it finished.
+    fn declared(transfer: &mut BlobTransfer, messages: Vec<Message>) -> Vec<BTreeSet<BlobId>> {
+        let mut store = store();
+        messages
+            .into_iter()
+            .filter_map(|message| transfer.handle(&mut store, message).unwrap().uses)
+            .collect()
+    }
+
+    #[test]
+    fn uses_should_arrive_whole_when_split_over_several_messages() {
+        let set = ids(u32::try_from(MAX_BLOB_IDS).unwrap() + 1);
+        let messages = BlobTransfer::uses(&set);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(declared(&mut BlobTransfer::new(), messages), [set]);
+    }
+
+    #[test]
+    fn an_empty_use_set_should_still_be_declared() {
+        let messages = BlobTransfer::uses(&BTreeSet::new());
+        assert_eq!(
+            declared(&mut BlobTransfer::new(), messages),
+            [BTreeSet::new()]
+        );
+    }
+
+    #[test]
+    fn a_use_set_over_the_limit_should_be_dropped_and_the_next_one_kept() {
+        let mut transfer = BlobTransfer::new();
+        let too_many = ids(u32::try_from(MAX_BLOB_USES).unwrap() + 1);
+        let mut messages = BlobTransfer::uses(&too_many);
+        let small = ids(3);
+        messages.extend(BlobTransfer::uses(&small));
+        assert_eq!(declared(&mut transfer, messages), [small]);
     }
 }
 

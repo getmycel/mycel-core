@@ -15,7 +15,9 @@ pub const FRAME_V1: u8 = 1;
 /// - 1: entries, snapshots and awareness.
 /// - 2: blobs ([`Message::BlobHave`], [`Message::BlobWant`],
 ///   [`Message::BlobPart`]).
-pub const PROTOCOL_VERSION: u16 = 2;
+/// - 3: blob uses ([`Message::BlobUses`]), so a server can drop blobs no
+///   document uses.
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// Length of a frame's header (version, kind, body length).
 pub const FRAME_HEADER_LEN: usize = 6;
@@ -60,6 +62,7 @@ pub const MAX_BLOB_LEN: u64 = 64 * 1024 * 1024;
 /// | 7 | [`Message::BlobHave`] | list of blob 32 |
 /// | 8 | [`Message::BlobWant`] | list of blob 32 |
 /// | 9 | [`Message::BlobPart`] | blob 32, total `u64`, offset `u64`, length `u32`, data |
+/// | 10 | [`Message::BlobUses`] | last `u8` (0 or 1), list of blob 32 |
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     /// The first message each side sends.
@@ -117,6 +120,17 @@ pub enum Message {
         /// At most [`BLOB_PART_LEN`] bytes.
         data: Vec<u8>,
     },
+    /// "My documents use these blobs, and no others." The set replaces the
+    /// one the sender declared before. A long set spans several messages,
+    /// the final one marked `last`
+    /// ([`BlobTransfer::uses`](crate::BlobTransfer::uses)). A server keeps
+    /// a blob while any member's set names it.
+    BlobUses {
+        /// Whether this message ends the set.
+        last: bool,
+        /// Part of the set.
+        ids: Vec<BlobId>,
+    },
 }
 
 /// Why bytes couldn't be read as a message.
@@ -128,6 +142,9 @@ pub enum WireError {
     /// Bytes follow the frame or the body's last field.
     #[error("trailing bytes after the message")]
     Trailing,
+    /// A field holds a value it can't have.
+    #[error("malformed field")]
+    Malformed,
     /// The frame version isn't one this crate reads.
     #[error("unsupported frame version {0}")]
     UnsupportedFrame(u8),
@@ -153,6 +170,7 @@ impl Message {
             Self::BlobHave(_) => 7,
             Self::BlobWant(_) => 8,
             Self::BlobPart { .. } => 9,
+            Self::BlobUses { .. } => 10,
         }
     }
 
@@ -229,6 +247,13 @@ impl Message {
                 body.extend_from_slice(&offset.to_be_bytes());
                 put_count(&mut body, data.len())?;
                 body.extend_from_slice(data);
+            }
+            Self::BlobUses { last, ids } => {
+                body.push(u8::from(*last));
+                put_count(&mut body, ids.len())?;
+                for id in ids {
+                    body.extend_from_slice(id.as_bytes());
+                }
             }
         }
         let len = u32::try_from(body.len())
@@ -314,12 +339,24 @@ impl Message {
                 Self::Awareness { doc, hops, data }
             }
             6 => Self::Snapshot(Snapshot::decode(r.bytes(body.len())?)?),
+            kind => match Self::decode_blob(kind, &mut r)? {
+                Some(message) => message,
+                None => return Ok(None),
+            },
+        };
+        if r.bytes.is_empty() {
+            Ok(Some(message))
+        } else {
+            Err(WireError::Trailing)
+        }
+    }
+
+    /// Reads the body of a blob message (kinds 7 to 10); `None` for a kind
+    /// this crate doesn't know.
+    fn decode_blob(kind: u8, r: &mut Reader<'_>) -> Result<Option<Self>, WireError> {
+        Ok(Some(match kind {
             7 | 8 => {
-                let count = r.count(BlobId::LEN)?;
-                let mut ids = Vec::with_capacity(count);
-                for _ in 0..count {
-                    ids.push(BlobId::from_bytes(r.take()?));
-                }
+                let ids = read_blob_ids(r)?;
                 if kind == 7 {
                     Self::BlobHave(ids)
                 } else {
@@ -340,13 +377,17 @@ impl Message {
                     data,
                 }
             }
+            10 => {
+                let last = match r.take()? {
+                    [0] => false,
+                    [1] => true,
+                    [_] => return Err(WireError::Malformed),
+                };
+                let ids = read_blob_ids(r)?;
+                Self::BlobUses { last, ids }
+            }
             _ => return Ok(None),
-        };
-        if r.bytes.is_empty() {
-            Ok(Some(message))
-        } else {
-            Err(WireError::Trailing)
-        }
+        }))
     }
 
     /// Splits entries into [`Message::Entries`] messages whose frames each
@@ -379,6 +420,16 @@ impl Message {
         }
         batches
     }
+}
+
+/// Reads a list of blob ids.
+fn read_blob_ids(r: &mut Reader<'_>) -> Result<Vec<BlobId>, WireError> {
+    let count = r.count(BlobId::LEN)?;
+    let mut ids = Vec::with_capacity(count);
+    for _ in 0..count {
+        ids.push(BlobId::from_bytes(r.take()?));
+    }
+    Ok(ids)
 }
 
 /// Refuses a blob over [`MAX_BLOB_LEN`] or a part over [`BLOB_PART_LEN`].
@@ -514,6 +565,26 @@ mod tests {
             offset: 0,
             data: b"png".to_vec(),
         });
+        round_trip(&Message::BlobUses {
+            last: false,
+            ids: vec![blob],
+        });
+        round_trip(&Message::BlobUses {
+            last: true,
+            ids: Vec::new(),
+        });
+    }
+
+    #[test]
+    fn blob_uses_should_refuse_a_last_flag_other_than_0_or_1() {
+        let mut frame = Message::BlobUses {
+            last: true,
+            ids: Vec::new(),
+        }
+        .encode()
+        .unwrap();
+        frame[FRAME_HEADER_LEN] = 2;
+        assert_eq!(Message::decode(&frame), Err(WireError::Malformed));
     }
 
     #[test]

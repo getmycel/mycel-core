@@ -14,9 +14,12 @@
 //! - blobs go out when the host offers them ([`Outgoing::HaveBlobs`]) and
 //!   the server asks, and come in when the host asks
 //!   ([`Outgoing::WantBlobs`]), straight into the store's [`BlobStore`].
+//!   The host also declares the blobs its documents use
+//!   ([`Outgoing::UseBlobs`]), so the server can drop the rest.
 //!
 //! Reconnecting is the host's choice: call [`connect`] again.
 
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -76,6 +79,10 @@ pub enum Outgoing {
     /// Blobs this device needs. Those it already holds or is receiving are
     /// skipped; the server sends those it has.
     WantBlobs(Vec<BlobId>),
+    /// Every blob this device's documents use, so the server can drop the
+    /// ones no member uses. Send the whole set on connecting and when it
+    /// changes: it replaces the one sent before.
+    UseBlobs(BTreeSet<BlobId>),
 }
 
 /// Something that arrived.
@@ -321,6 +328,7 @@ impl Connection {
                             vec![Message::Awareness { doc, hops, data }]
                         }
                         Outgoing::HaveBlobs(ids) => BlobTransfer::offer(&ids),
+                        Outgoing::UseBlobs(ids) => BlobTransfer::uses(&ids),
                         Outgoing::WantBlobs(ids) => {
                             let store = store.lock().map_err(|_| ClientError::Poisoned)?;
                             blobs

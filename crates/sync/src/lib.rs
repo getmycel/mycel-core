@@ -51,7 +51,7 @@ pub use auth::{
     ANSWER_LEN, Answer, AuthError, CREATOR_ANSWER_LEN, Challenge, PROOF_LEN, Proof,
     answer_challenge, read_answer,
 };
-pub use blob::{BlobOutput, BlobStore, BlobTransfer, MAX_BLOB_IDS};
+pub use blob::{BlobOutput, BlobStore, BlobTransfer, MAX_BLOB_IDS, MAX_BLOB_USES};
 pub use entry::{
     Entry, EntryError, FORMAT_V1, HEADER_LEN, Header, MAX_PAYLOAD_LEN, PayloadKind, SIGNATURE_LEN,
 };
