@@ -59,3 +59,27 @@ bun run test                                                 # editor + engine (
 
 - Remotes: `origin` is `git@github.com:getmycel/mycel-core.git`.
 - Commit only when asked. Use atomic, logically separated commits.
+
+These follow the app's rules (its `AGENTS.md`, "Git"), adapted to core.
+
+### Parallel work
+
+Several sessions work at once, across Mycel's repositories.
+
+- **Where core work happens:** the `mycel-core` clone stays on `main`. Branches are worked on
+  in `mycel-core-dev`, a worktree beside it that the app builds against (the app's
+  `AGENTS.md`, "Changing core, plugins or themes"). Switch branches there instead of adding
+  more core worktrees, so the app always builds against the branch it shows. One session
+  works in it at a time.
+- **Start from a fresh `origin/main`.** When a branch is merged, delete it and switch
+  `mycel-core-dev` back to `main`.
+- **Only the branch's owner rewrites its history.** While working, merge `origin/main` into the
+  branch instead of rebasing. Rebase once, just before merging, and push with
+  `--force-with-lease`. A branch someone else rebased is reset onto the remote, not merged.
+- **Push core first.** A change that needs the app goes in here first; the app then pins the
+  new commit (see "Working across both repositories").
+- **One heavy build at a time.** The dev machine has 14 GB of memory: two `cargo` or WASM builds
+  at once run it out, across all of Mycel's repositories. Run them through the app's
+  `scripts/build-lock.sh` (one machine-wide lock, `~/.cache/mycel-build.lock`), for example
+  `../mycel/scripts/build-lock.sh cargo test --workspace`.
+- **Merge in small pieces.** Merge a branch once CI passes and it has been tried by hand.
