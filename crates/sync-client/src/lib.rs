@@ -10,7 +10,10 @@
 //! - edits the host makes go out as [`Outgoing`] (the host has already put
 //!   them in its store);
 //! - what arrives comes back as [`Event`]s for the host to apply to its Yjs
-//!   docs.
+//!   docs;
+//! - blobs go out when the host offers them ([`Outgoing::HaveBlobs`]) and
+//!   the server asks, and come in when the host asks
+//!   ([`Outgoing::WantBlobs`]), straight into the store's [`BlobStore`].
 //!
 //! Reconnecting is the host's choice: call [`connect`] again.
 
@@ -18,8 +21,9 @@ use std::sync::Mutex;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use mycel_sync::{
-    AuthorId, Awareness, Challenge, DeviceKey, DocId, Entry, Message, Proof, Rejected, Session,
-    SessionError, Snapshot, Store, WireError, WorkspaceId, WorkspaceNonce, answer_challenge,
+    AuthorId, Awareness, BlobId, BlobStore, BlobTransfer, Challenge, DeviceKey, DocId, Entry,
+    Message, Proof, Rejected, Session, SessionError, Snapshot, Store, WireError, WorkspaceId,
+    WorkspaceNonce, answer_challenge,
 };
 use thiserror::Error;
 use tokio::net::TcpStream;
@@ -67,6 +71,11 @@ pub enum Outgoing {
         /// The awareness update.
         data: Vec<u8>,
     },
+    /// Blobs this device holds that the server may lack.
+    HaveBlobs(Vec<BlobId>),
+    /// Blobs this device needs. Those it already holds or is receiving are
+    /// skipped; the server sends those it has.
+    WantBlobs(Vec<BlobId>),
 }
 
 /// Something that arrived.
@@ -83,6 +92,13 @@ pub enum Event {
     Rejected(Rejected),
     /// Presence from another device.
     Awareness(Awareness),
+    /// Blobs the server (now) has that this device lacks. Send
+    /// [`Outgoing::WantBlobs`] for those it needs.
+    BlobsOffered(Vec<BlobId>),
+    /// Blobs now in the store.
+    BlobsReceived(Vec<BlobId>),
+    /// Blobs whose bytes didn't match their id, dropped.
+    BlobsRejected(Vec<BlobId>),
 }
 
 /// Why connecting or syncing failed.
@@ -227,7 +243,7 @@ impl Connection {
     /// # Errors
     ///
     /// [`ClientError`] when the socket, the protocol or the store fails.
-    pub async fn run<S: Store>(
+    pub async fn run<S: Store + BlobStore>(
         mut self,
         store: &Mutex<S>,
         mut outgoing: mpsc::UnboundedReceiver<Outgoing>,
@@ -242,17 +258,38 @@ impl Connection {
         for message in start {
             self.send(&message).await?;
         }
+        let mut blobs = BlobTransfer::new();
         loop {
             tokio::select! {
                 incoming = next_binary(&mut self.socket) => {
                     let Some(frame) = incoming? else { return Ok(()) };
                     let Some(message) = Message::decode(&frame)? else { continue };
-                    let out = {
+                    let (out, blob_out) = {
                         let mut store = store.lock().map_err(|_| ClientError::Poisoned)?;
-                        self.session.handle(&mut *store, message)?
+                        let mut out = self.session.handle(&mut *store, message)?;
+                        let mut blob_out = mycel_sync::BlobOutput::default();
+                        for message in std::mem::take(&mut out.blobs) {
+                            let one = blobs
+                                .handle(&mut *store, message)
+                                .map_err(|error| ClientError::Session(error.to_string()))?;
+                            blob_out.send.extend(one.send);
+                            blob_out.offered.extend(one.offered);
+                            blob_out.received.extend(one.received);
+                            blob_out.rejected.extend(one.rejected);
+                        }
+                        (out, blob_out)
                     };
-                    for message in &out.send {
+                    for message in out.send.iter().chain(&blob_out.send) {
                         self.send(message).await?;
+                    }
+                    if !blob_out.offered.is_empty() {
+                        let _ = events.send(Event::BlobsOffered(blob_out.offered));
+                    }
+                    if !blob_out.received.is_empty() {
+                        let _ = events.send(Event::BlobsReceived(blob_out.received));
+                    }
+                    if !blob_out.rejected.is_empty() {
+                        let _ = events.send(Event::BlobsRejected(blob_out.rejected));
                     }
                     // A closed receiver means the host stopped listening;
                     // syncing the store still goes on.
@@ -282,6 +319,13 @@ impl Connection {
                         Outgoing::Snapshot(snapshot) => vec![Message::Snapshot(snapshot)],
                         Outgoing::Awareness { doc, hops, data } => {
                             vec![Message::Awareness { doc, hops, data }]
+                        }
+                        Outgoing::HaveBlobs(ids) => BlobTransfer::offer(&ids),
+                        Outgoing::WantBlobs(ids) => {
+                            let store = store.lock().map_err(|_| ClientError::Poisoned)?;
+                            blobs
+                                .want(&*store, ids)
+                                .map_err(|error| ClientError::Session(error.to_string()))?
                         }
                     };
                     for message in &messages {

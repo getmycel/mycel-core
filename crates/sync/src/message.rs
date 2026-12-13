@@ -3,15 +3,19 @@
 use thiserror::Error;
 
 use crate::{
-    AuthorId, DocId, Entry, EntryError, EntryId, HEADER_LEN, Head, MAX_PAYLOAD_LEN, SIGNATURE_LEN,
-    Snapshot, Vector, VectorDigest, WorkspaceId,
+    AuthorId, BlobId, DocId, Entry, EntryError, EntryId, HEADER_LEN, Head, MAX_PAYLOAD_LEN,
+    SIGNATURE_LEN, Snapshot, Vector, VectorDigest, WorkspaceId,
 };
 
 /// The frame version this crate writes and reads.
 pub const FRAME_V1: u8 = 1;
 
 /// The protocol version a node announces in [`Message::Hello`].
-pub const PROTOCOL_VERSION: u16 = 1;
+///
+/// - 1: entries, snapshots and awareness.
+/// - 2: blobs ([`Message::BlobHave`], [`Message::BlobWant`],
+///   [`Message::BlobPart`]).
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Length of a frame's header (version, kind, body length).
 pub const FRAME_HEADER_LEN: usize = 6;
@@ -24,6 +28,12 @@ pub const MAX_FRAME_BODY: u32 = 8 * 1024 * 1024;
 /// The largest awareness blob (64 KiB). Presence is small; a bigger one is
 /// someone abusing it.
 pub const MAX_AWARENESS_LEN: u32 = 64 * 1024;
+
+/// The most data one [`Message::BlobPart`] carries (1 MiB).
+pub const BLOB_PART_LEN: usize = 1024 * 1024;
+
+/// The largest blob nodes exchange (64 MiB). A bigger file doesn't sync.
+pub const MAX_BLOB_LEN: u64 = 64 * 1024 * 1024;
 
 /// One message between two nodes.
 ///
@@ -47,6 +57,9 @@ pub const MAX_AWARENESS_LEN: u32 = 64 * 1024;
 /// | 4 | [`Message::Entries`] | list of (length `u32`, entry) |
 /// | 5 | [`Message::Awareness`] | doc 16, hops `u8`, length `u32`, data |
 /// | 6 | [`Message::Snapshot`] | the snapshot's wire form |
+/// | 7 | [`Message::BlobHave`] | list of blob 32 |
+/// | 8 | [`Message::BlobWant`] | list of blob 32 |
+/// | 9 | [`Message::BlobPart`] | blob 32, total `u64`, offset `u64`, length `u32`, data |
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     /// The first message each side sends.
@@ -86,6 +99,24 @@ pub enum Message {
     /// A document's state up to a frontier. Sent before entries when the
     /// peer is behind it, and when a node compacts.
     Snapshot(Snapshot),
+    /// "I hold these blobs." A peer that lacks one it needs asks for it with
+    /// [`Message::BlobWant`].
+    BlobHave(Vec<BlobId>),
+    /// "Send me these blobs." The peer sends each it holds as
+    /// [`Message::BlobPart`]s, and skips the rest.
+    BlobWant(Vec<BlobId>),
+    /// A piece of a blob. A blob's parts go out in order, back to back, each
+    /// [`BLOB_PART_LEN`] long but the last.
+    BlobPart {
+        /// The blob.
+        id: BlobId,
+        /// The blob's whole length, at most [`MAX_BLOB_LEN`].
+        total: u64,
+        /// Where `data` starts in the blob.
+        offset: u64,
+        /// At most [`BLOB_PART_LEN`] bytes.
+        data: Vec<u8>,
+    },
 }
 
 /// Why bytes couldn't be read as a message.
@@ -100,8 +131,9 @@ pub enum WireError {
     /// The frame version isn't one this crate reads.
     #[error("unsupported frame version {0}")]
     UnsupportedFrame(u8),
-    /// The body is over [`MAX_FRAME_BODY`], or an awareness blob over
-    /// [`MAX_AWARENESS_LEN`].
+    /// The body is over [`MAX_FRAME_BODY`], awareness data over
+    /// [`MAX_AWARENESS_LEN`], blob data over [`BLOB_PART_LEN`] or a blob
+    /// over [`MAX_BLOB_LEN`].
     #[error("message of {0} bytes is over the limit")]
     TooLarge(u64),
     /// An entry inside the message is invalid.
@@ -118,6 +150,9 @@ impl Message {
             Self::Entries(_) => 4,
             Self::Awareness { .. } => 5,
             Self::Snapshot(_) => 6,
+            Self::BlobHave(_) => 7,
+            Self::BlobWant(_) => 8,
+            Self::BlobPart { .. } => 9,
         }
     }
 
@@ -176,6 +211,25 @@ impl Message {
                 body.extend_from_slice(data);
             }
             Self::Snapshot(snapshot) => body = snapshot.encode(),
+            Self::BlobHave(ids) | Self::BlobWant(ids) => {
+                put_count(&mut body, ids.len())?;
+                for id in ids {
+                    body.extend_from_slice(id.as_bytes());
+                }
+            }
+            Self::BlobPart {
+                id,
+                total,
+                offset,
+                data,
+            } => {
+                check_part(*total, data.len())?;
+                body.extend_from_slice(id.as_bytes());
+                body.extend_from_slice(&total.to_be_bytes());
+                body.extend_from_slice(&offset.to_be_bytes());
+                put_count(&mut body, data.len())?;
+                body.extend_from_slice(data);
+            }
         }
         let len = u32::try_from(body.len())
             .ok()
@@ -260,6 +314,32 @@ impl Message {
                 Self::Awareness { doc, hops, data }
             }
             6 => Self::Snapshot(Snapshot::decode(r.bytes(body.len())?)?),
+            7 | 8 => {
+                let count = r.count(BlobId::LEN)?;
+                let mut ids = Vec::with_capacity(count);
+                for _ in 0..count {
+                    ids.push(BlobId::from_bytes(r.take()?));
+                }
+                if kind == 7 {
+                    Self::BlobHave(ids)
+                } else {
+                    Self::BlobWant(ids)
+                }
+            }
+            9 => {
+                let id = BlobId::from_bytes(r.take()?);
+                let total = u64::from_be_bytes(r.take()?);
+                let offset = u64::from_be_bytes(r.take()?);
+                let len = r.count(1)?;
+                check_part(total, len)?;
+                let data = r.bytes(len)?.to_vec();
+                Self::BlobPart {
+                    id,
+                    total,
+                    offset,
+                    data,
+                }
+            }
             _ => return Ok(None),
         };
         if r.bytes.is_empty() {
@@ -299,6 +379,17 @@ impl Message {
         }
         batches
     }
+}
+
+/// Refuses a blob over [`MAX_BLOB_LEN`] or a part over [`BLOB_PART_LEN`].
+fn check_part(total: u64, len: usize) -> Result<(), WireError> {
+    if total > MAX_BLOB_LEN {
+        return Err(WireError::TooLarge(total));
+    }
+    if len > BLOB_PART_LEN {
+        return Err(WireError::TooLarge(len as u64));
+    }
+    Ok(())
 }
 
 fn put_count(body: &mut Vec<u8>, count: usize) -> Result<(), WireError> {
@@ -413,6 +504,39 @@ mod tests {
             )
             .unwrap(),
         ));
+        let blob = BlobId::of(b"png");
+        round_trip(&Message::BlobHave(vec![blob, BlobId::from_bytes([1; 32])]));
+        round_trip(&Message::BlobWant(vec![blob]));
+        round_trip(&Message::BlobWant(Vec::new()));
+        round_trip(&Message::BlobPart {
+            id: blob,
+            total: 3,
+            offset: 0,
+            data: b"png".to_vec(),
+        });
+    }
+
+    #[test]
+    fn blob_parts_over_the_limits_should_not_encode_or_decode() {
+        let part = |total, len| Message::BlobPart {
+            id: BlobId::from_bytes([1; 32]),
+            total,
+            offset: 0,
+            data: vec![0; len],
+        };
+        assert_eq!(
+            part(MAX_BLOB_LEN + 1, 1).encode(),
+            Err(WireError::TooLarge(MAX_BLOB_LEN + 1))
+        );
+        assert!(part(MAX_BLOB_LEN, BLOB_PART_LEN + 1).encode().is_err());
+        let mut frame = part(1, 1).encode().unwrap();
+        // The total sits right after the frame header and the id.
+        let at = FRAME_HEADER_LEN + BlobId::LEN;
+        frame[at..at + 8].copy_from_slice(&(MAX_BLOB_LEN + 1).to_be_bytes());
+        assert_eq!(
+            Message::decode(&frame),
+            Err(WireError::TooLarge(MAX_BLOB_LEN + 1))
+        );
     }
 
     #[test]

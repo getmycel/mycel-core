@@ -58,6 +58,10 @@ pub struct Output {
     pub rejected: Vec<Rejected>,
     /// Presence from the peer.
     pub awareness: Vec<Awareness>,
+    /// Blob messages ([`Message::BlobHave`], [`Message::BlobWant`],
+    /// [`Message::BlobPart`]), for the host's
+    /// [`BlobTransfer`](crate::BlobTransfer).
+    pub blobs: Vec<Message>,
 }
 
 /// Why a connection can't go on. The host should close it.
@@ -240,6 +244,9 @@ impl Session {
                     Ok(SnapshotOutcome::Incomparable) => out.incomparable.push(snapshot),
                     Err(rejected) => out.rejected.push(rejected),
                 }
+            }
+            message @ (Message::BlobHave(_) | Message::BlobWant(_) | Message::BlobPart { .. }) => {
+                out.blobs.push(message);
             }
         }
         Ok(out)

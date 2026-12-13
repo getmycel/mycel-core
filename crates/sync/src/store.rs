@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use crate::{
-    Accepted, DocId, DocLog, Entry, Missing, Rejected, Snapshot, SnapshotOutcome, Vector,
+    Accepted, BlobId, DocId, DocLog, Entry, Missing, Rejected, Snapshot, SnapshotOutcome, Vector,
     VectorDigest, WorkspaceId,
 };
 
@@ -65,6 +65,8 @@ pub trait Store {
 pub struct MemoryStore {
     workspace: WorkspaceId,
     docs: BTreeMap<DocId, DocLog>,
+    /// Blobs, for [`BlobStore`](crate::BlobStore).
+    pub(crate) blobs: BTreeMap<BlobId, Vec<u8>>,
 }
 
 impl MemoryStore {
@@ -73,6 +75,7 @@ impl MemoryStore {
         Self {
             workspace,
             docs: BTreeMap::new(),
+            blobs: BTreeMap::new(),
         }
     }
 

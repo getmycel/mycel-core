@@ -24,6 +24,8 @@
 //!   entries it covers can be dropped.
 //! - A connection starts with each side proving its device key
 //!   ([`Challenge`], [`Proof`]).
+//! - Files documents refer to (images, fonts) are blobs, named by content
+//!   ([`BlobId`]) and exchanged on request ([`BlobTransfer`]).
 //! - Nodes talk in [`Message`]s inside a fixed frame. A [`Session`] holds one
 //!   connection's protocol logic without doing I/O, against a [`Store`].
 //!
@@ -34,6 +36,7 @@
 //! repository ("Mesh review findings").
 
 mod auth;
+mod blob;
 mod entry;
 mod id;
 mod key;
@@ -48,15 +51,16 @@ pub use auth::{
     ANSWER_LEN, Answer, AuthError, CREATOR_ANSWER_LEN, Challenge, PROOF_LEN, Proof,
     answer_challenge, read_answer,
 };
+pub use blob::{BlobOutput, BlobStore, BlobTransfer, MAX_BLOB_IDS};
 pub use entry::{
     Entry, EntryError, FORMAT_V1, HEADER_LEN, Header, MAX_PAYLOAD_LEN, PayloadKind, SIGNATURE_LEN,
 };
-pub use id::{AuthorId, DocId, EntryId, ParseIdError, WorkspaceId, WorkspaceNonce};
+pub use id::{AuthorId, BlobId, DocId, EntryId, ParseIdError, WorkspaceId, WorkspaceNonce};
 pub use key::DeviceKey;
 pub use log::{Accepted, DocLog, Missing, Rejected, SnapshotOutcome};
 pub use message::{
-    FRAME_HEADER_LEN, FRAME_V1, MAX_AWARENESS_LEN, MAX_FRAME_BODY, Message, PROTOCOL_VERSION,
-    WireError,
+    BLOB_PART_LEN, FRAME_HEADER_LEN, FRAME_V1, MAX_AWARENESS_LEN, MAX_BLOB_LEN, MAX_FRAME_BODY,
+    Message, PROTOCOL_VERSION, WireError,
 };
 pub use session::{Awareness, Output, PeerInfo, Session, SessionError};
 pub use snapshot::{MAX_FRONTIER_AUTHORS, MAX_SNAPSHOT_LEN, Snapshot};
