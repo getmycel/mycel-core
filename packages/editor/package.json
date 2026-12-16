@@ -12,7 +12,7 @@
     "@tiptap/core": "^3.35.1",
     "@tiptap/extension-bold": "^3.35.1",
     "@tiptap/extension-code": "^3.35.1",
-    "@tiptap/extension-collaboration": "^3.35.1",
+    "@tiptap/extension-collaboration": "^3.35.2",
     "@tiptap/extension-document": "^3.35.1",
     "@tiptap/extension-heading": "^3.35.1",
     "@tiptap/extension-horizontal-rule": "^3.35.1",
